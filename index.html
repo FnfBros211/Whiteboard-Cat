@@ -399,7 +399,7 @@
   </div>
   <div id="user-action-callout" role="status" aria-live="polite"></div>
   <script>
-    const MINOR_UNIT=24,SCREEN_HANDLE_PX=8,SVG_NS='http://www.w3.org/2000/svg';
+const MINOR_UNIT=24,SCREEN_HANDLE_PX=8,SVG_NS='http://www.w3.org/2000/svg';
     const EXTRA_PENCILS=[['White','#f8fafc'],['Sapphire','#bae6fd'],['Baby Blue','#bfdbfe'],['Wisteria','#e9d5ff'],['Baby Pink','#fbcfe8'],['Fawn','#fed7aa'],['Skin 1','#ffedd5'],['Sand','#fde68a'],['Sorbet','#fef9c3'],['Pistachio','#dcfce7'],['Eggshell','#d1fae5'],['Cloud','#e5e7eb'],['Sky','#7dd3fc'],['Periwinkle','#93c5fd'],['Lavender','#c4b5fd'],['Candy','#f9a8d4'],['Salmon','#fda4af'],['Skin 2','#fed7aa'],['Peach','#fdba74'],['Butter','#fef08a'],['Spring','#bef264'],['Teal','#5eead4'],['Silver','#cbd5e1'],['Azure','#38bdf8'],['Peacock','#60a5fa'],['Violet','#a78bfa'],['Flamingo','#f472b6'],['Rose','#fb7185'],['Skin 3','#f5cba7'],['Apricot','#fb923c'],['Lemon','#fde047'],['Lime','#a3e635'],['Emerald','#2dd4bf'],['Ash','#9ca3af'],['Turquoise','#06b6d4'],['Prussian','#1d4ed8'],['Grape','#8b5cf6'],['Hot Pink','#ec4899'],['Crimson','#ef4444'],['Skin 4','#e0ac69'],['Orange','#f97316'],['Banana','#facc15'],['Meadow','#84cc16'],['Leaf','#10b981'],['Charcoal','#4b5563'],['Steel','#0284c7'],['Ocean','#1e40af'],['Plum','#6d28d9'],['Cherry','#db2777'],['Mahogany','#b91c1c'],['Skin 5','#c68642'],['Bronze','#d97706'],['Mustard','#eab308'],['Pine','#65a30d'],['Jade','#059669'],['Black','#111827'],['Slate','#0369a1'],['Midnight','#1e3a8a'],['Aubergine','#4c1d95'],['Sangria','#9d174d'],['Merlot','#7f1d1d'],['Skin 6','#8d5524'],['Walnut','#92400e'],['Brass','#ca8a04'],['Pickle','#4d7c0f'],['Jungle','#047857']];
     const SIZE_TIERS=[{key:'finest',label:'Finest',gridRatio:.031,radius:1.5,pos:0},{key:'fine',label:'Fine',gridRatio:.062,radius:2.5,pos:25},{key:'medium',label:'Medium',gridRatio:.175,radius:4.5,pos:50},{key:'large',label:'Large',gridRatio:.41,radius:7.2,pos:75},{key:'largest',label:'Largest',gridRatio:.87,radius:10.5,pos:100}];
     const OPACITY_LEVELS=[1,.72,.48,.28];
@@ -1061,7 +1061,7 @@
         if(it.kind==='image'){const img=document.createElement('img');img.className='board-image-item';img.draggable=false;img.src=it.src||'';img.alt=it.alt||'';setHtmlItemWorldPosition(img,parseFloat(it.worldX)||0,parseFloat(it.worldY)||0);if(it.baseWidth)img.dataset.baseWidth=it.baseWidth;if(it.baseHeight)img.dataset.baseHeight=it.baseHeight;if(it.scaleFactor)img.dataset.scaleFactor=it.scaleFactor;if(it.rotDeg)img.dataset.rotDeg=it.rotDeg;if(it.flippedX)img.dataset.flippedX=it.flippedX;if(it.styleWidth)img.style.width=it.styleWidth;if(it.styleHeight)img.style.height=it.styleHeight;if(it.styleMaxWidth)img.style.maxWidth=it.styleMaxWidth;if(it.styleMaxHeight)img.style.maxHeight=it.styleMaxHeight;if(it.styleTransform)img.style.transform=it.styleTransform;itemsLayer.appendChild(img);}
         else if(it.kind==='text'){const txt=document.createElement('div');txt.className='board-text-item';txt.contentEditable='false';txt.textContent=it.text||'';setHtmlItemWorldPosition(txt,parseFloat(it.worldX)||0,parseFloat(it.worldY)||0);if(it.baseWidth)txt.dataset.baseWidth=it.baseWidth;if(it.baseHeight)txt.dataset.baseHeight=it.baseHeight;if(it.baseFontSize)txt.dataset.baseFontSize=it.baseFontSize;if(it.fontSize)txt.style.fontSize=it.fontSize;if(it.textAlign){txt.dataset.textAlign=it.textAlign;txt.style.textAlign=it.textAlign;}if(it.scaleFactor)txt.dataset.scaleFactor=it.scaleFactor;if(it.rotDeg)txt.dataset.rotDeg=it.rotDeg;if(it.flippedX)txt.dataset.flippedX=it.flippedX;if(it.fontFamily)txt.style.fontFamily=it.fontFamily;if(it.color)txt.style.color=it.color;if(it.opacity)txt.style.opacity=it.opacity;if(it.styleWidth)txt.style.width=it.styleWidth;if(it.styleHeight)txt.style.height=it.styleHeight;if(it.styleTransform)txt.style.transform=it.styleTransform;textLayer.appendChild(txt);}
       });
-      if(data.camera&&typeof data.camera.scale==='number'){scale=data.camera.scale;tx=Number(data.camera.tx)||0;ty=Number(data.camera.ty)||0;}
+      scale=1;tx=0;ty=0;
       scheduleRender();
     }
 
@@ -1738,9 +1738,31 @@
       }
     });
 
+    function resetToDefaultStartCameraAndBlueMediumMarker(){
+      scale=1;tx=0;ty=0;
+      setDrawPencilColor('#28609c');
+      syncHorizontalSlider(50);
+      currentGridStrokeWidth=posToGridStrokeWidth(50);
+      syncVerticalOpacitySlider(1);
+      currentShape='freehand';
+      setActiveTool('draw');
+      clearRowSelection(basicRow);
+      clearRowSelection(extraRow);
+      clearRowSelection(customRow);
+      const blueBtn=basicRow?.querySelector('.sub-btn[data-color="#28609c"], .sub-btn[data-value="blue"]');
+      if(blueBtn){blueBtn.classList.add('is-selected');blueBtn.setAttribute('aria-pressed','true');}
+      clearRowSelection(sizeRow);
+      const medBtn=sizeRow?.querySelector('.sub-btn[data-value="medium-1"]');
+      if(medBtn){medBtn.classList.add('is-selected');medBtn.setAttribute('aria-pressed','true');}
+      scheduleRender();
+    }
+
     const initialRoomParam=new URLSearchParams(window.location.search).get('room');
-    if(initialRoomParam&&normalizeRoomCode(initialRoomParam))enterBoard(initialRoomParam);
-    scheduleRender();
+    if(initialRoomParam&&normalizeRoomCode(initialRoomParam)){
+      enterBoard(initialRoomParam).then(()=>resetToDefaultStartCameraAndBlueMediumMarker());
+    }else{
+      resetToDefaultStartCameraAndBlueMediumMarker();
+    }
 
     // --- Users List, Anonymous ID, Presence & "Who drew what?" ---
     const WB_ANON_ID_KEY='wbcat_anon_id_v1';
@@ -2272,7 +2294,7 @@
     if (typeof syncUsersButtonCount !== 'function') {
       const userActionCalloutEl = document.getElementById('user-action-callout');
       const userLatestActionMap = new Map();
-      let activeCalloutTargetEl = null, activeCalloutLabel = '', calloutHideTimer = null;
+      let activeCalloutTargetEl = null, activeCalloutUser = null, activeCalloutTimestamp = 0, calloutHideTimer = null;
 
       function normalizeUserKey(name) { return String(name || '').trim().toLowerCase(); }
       function getUsersButtonLabelEl() { return optionsSubmenu?.querySelector('.opt-btn[data-opt="users"] span') || null; }
@@ -2300,43 +2322,75 @@
         const lbl = getUsersButtonLabelEl();
         if (lbl) lbl.textContent = `Users (${getUniqueRoomUsers().length})`;
       };
-      function describeElementAction(el) {
-        if (!el) return 'the action above';
-        if (isImageItemElement(el)) return 'the image above';
-        if (isTextItemElement(el)) return 'the text above';
-        const tag = String(el.tagName || '').toLowerCase();
-        if (tag === 'circle') return 'the circle above';
-        if (tag === 'ellipse') return 'the ellipse above';
-        if (tag === 'rect') return 'the rectangle above';
-        if (tag === 'polygon') return 'the shape above';
-        if (tag === 'line') return 'the line above';
-        return 'the drawing above';
+      function formatRelativeActionTime(ts) {
+        if (!ts) return 'just now';
+        const diffSec = Math.max(1, Math.floor((Date.now() - Number(ts)) / 1000));
+        if (diffSec < 60) return diffSec === 1 ? '1 second ago' : `${diffSec} seconds ago`;
+        const diffMin = Math.floor(diffSec / 60);
+        if (diffMin < 60) return diffMin === 1 ? '1 minute ago' : `${diffMin} minutes ago`;
+        const diffHr = Math.floor(diffMin / 60);
+        if (diffHr < 24) return diffHr === 1 ? '1 hour ago' : `${diffHr} hours ago`;
+        const diffDay = Math.floor(diffHr / 24);
+        return diffDay === 1 ? '1 day ago' : `${diffDay} days ago`;
       }
       function findElementBySyncId(syncId) {
         if (!syncId) return null;
         const esc = CSS.escape(syncId);
         return viewportGroup.querySelector(`[data-sync-id="${esc}"]`) || itemsLayer.querySelector(`[data-sync-id="${esc}"]`) || textLayer.querySelector(`[data-sync-id="${esc}"]`) || null;
       }
-      function recordUserActionForElement(el, authorName) {
+      function recordUserActionForElement(el, authorName, updatedAt = Date.now()) {
         if (!el || !authorName) return;
         const key = normalizeUserKey(authorName);
         if (!key) return;
         const syncId = typeof ensureElementSyncId === 'function' ? ensureElementSyncId(el) : '';
-        userLatestActionMap.set(key, { el, syncId, label: describeElementAction(el), updatedAt: Date.now() });
+        userLatestActionMap.set(key, { el, syncId, updatedAt: Number(updatedAt) || Date.now() });
+      }
+      function renderStrokeBadgeCalloutHtml(userObj, ts) {
+        const displayName = userObj?.isYou ? `${userObj.name} (you)` : (userObj?.name || 'User');
+        const timeLabel = formatRelativeActionTime(ts);
+        return `
+          <div style="width:176px;border-radius:8px;overflow:hidden;background:#35373b;box-shadow:0 8px 20px rgba(0,0,0,0.38);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;text-align:left;user-select:none;">
+            <div style="height:44px;background:linear-gradient(180deg,#b91c1c 0%,#7f1d1d 72%,#35373b 100%);position:relative;"></div>
+            <div style="padding:0 12px 10px;margin-top:-28px;position:relative;">
+              <div style="width:44px;height:44px;border-radius:50%;background:#e5989b;border:2.5px solid #f1f5f9;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,0.35);">
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="#991b1b" aria-hidden="true">
+                  <circle cx="12" cy="8" r="4"/>
+                  <path d="M4 20c0-3.5 3.6-6 8-6s8 2.5 8 6v1H4v-1z"/>
+                </svg>
+              </div>
+              <div style="margin-top:6px;font-size:13px;font-weight:700;color:#4ea8ff;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${displayName.replace(/&/g,'&amp;').replace(/</g,'&lt;')}</div>
+              <div style="margin-top:2px;font-size:11px;color:#9ca3af;line-height:1.2;">${timeLabel}</div>
+            </div>
+          </div>
+          <div style="width:0;height:0;margin:0 auto;border-left:10px solid transparent;border-right:10px solid transparent;border-top:10px solid #35373b;"></div>
+        `;
       }
       function positionActionCallout() {
         if (!userActionCalloutEl || !activeCalloutTargetEl || !activeCalloutTargetEl.isConnected) {
-          userActionCalloutEl?.classList.remove('is-open');
+          if (userActionCalloutEl) {
+            userActionCalloutEl.classList.remove('is-open');
+            userActionCalloutEl.style.display = 'none';
+          }
           return;
         }
         const b = getWorldBoundsForElement(activeCalloutTargetEl);
-        if (!b) { userActionCalloutEl.classList.remove('is-open'); return; }
+        if (!b) {
+          userActionCalloutEl.classList.remove('is-open');
+          userActionCalloutEl.style.display = 'none';
+          return;
+        }
         const boardRect = board.getBoundingClientRect();
         const screenX = boardRect.left + tx + (b.x + b.width / 2) * scale;
-        const screenY = boardRect.top + ty + b.y * scale - 8;
-        userActionCalloutEl.textContent = activeCalloutLabel;
+        const screenY = boardRect.top + ty + b.y * scale - 6;
+        userActionCalloutEl.style.background = 'transparent';
+        userActionCalloutEl.style.border = 'none';
+        userActionCalloutEl.style.boxShadow = 'none';
+        userActionCalloutEl.style.padding = '0';
+        userActionCalloutEl.style.transform = 'translate(-50%, -100%)';
+        userActionCalloutEl.innerHTML = renderStrokeBadgeCalloutHtml(activeCalloutUser, activeCalloutTimestamp);
         userActionCalloutEl.style.left = `${screenX}px`;
         userActionCalloutEl.style.top = `${screenY}px`;
+        userActionCalloutEl.style.display = 'block';
         userActionCalloutEl.classList.add('is-open');
       }
       function jumpToUserMostRecentAction(userObj) {
@@ -2344,9 +2398,16 @@
         const key = normalizeUserKey(userObj.name);
         let entry = userLatestActionMap.get(key);
         let targetEl = (entry?.el && entry.el.isConnected) ? entry.el : findElementBySyncId(entry?.syncId);
-        if (!targetEl && typeof elementAuthorMap !== 'undefined') {
-          const match = getAllSelectableElements().reverse().find((el) => normalizeUserKey(elementAuthorMap.get(ensureElementSyncId(el)) || '') === key);
-          if (match) { targetEl = match; entry = { el: match, syncId: ensureElementSyncId(match), label: describeElementAction(match) }; }
+        if (!targetEl && typeof elementAuthorsMap !== 'undefined') {
+          const match = getAllSelectableElements().slice().reverse().find((el) => normalizeUserKey(elementAuthorsMap.get(ensureElementSyncId(el)) || '') === key);
+          if (match) { targetEl = match; entry = { el: match, syncId: ensureElementSyncId(match), updatedAt: Date.now() }; }
+        }
+        if (!targetEl) {
+          const fallbackList = getAllSelectableElements().filter((el) => !el.classList?.contains('wb-author-tag'));
+          if (fallbackList.length > 0) {
+            targetEl = fallbackList[fallbackList.length - 1];
+            entry = { el: targetEl, syncId: ensureElementSyncId(targetEl), updatedAt: Date.now() };
+          }
         }
         if (!targetEl) return;
         const bounds = getWorldBoundsForElement(targetEl);
@@ -2358,10 +2419,16 @@
         ty = rect.height / 2 - centerY * scale;
         scheduleRender();
         activeCalloutTargetEl = targetEl;
-        activeCalloutLabel = entry?.label || describeElementAction(targetEl);
+        activeCalloutUser = userObj;
+        activeCalloutTimestamp = entry?.updatedAt || Date.now();
         positionActionCallout();
         if (calloutHideTimer) clearTimeout(calloutHideTimer);
-        calloutHideTimer = setTimeout(() => { userActionCalloutEl?.classList.remove('is-open'); }, 4000);
+        calloutHideTimer = setTimeout(() => {
+          if (userActionCalloutEl) {
+            userActionCalloutEl.classList.remove('is-open');
+            userActionCalloutEl.style.display = 'none';
+          }
+        }, 6000);
       }
 
       if (typeof renderUsersList === 'function') {
@@ -2375,8 +2442,16 @@
             const u = users[idx];
             const nameEl = row.querySelector('.user-name-label');
             if (u && nameEl) {
-              nameEl.title = 'Jump to most recent action';
-              nameEl.addEventListener('click', (ev) => { ev.stopPropagation(); jumpToUserMostRecentAction(u); });
+              nameEl.style.color = '#1d4ed8';
+              nameEl.style.fontWeight = '600';
+              nameEl.style.cursor = 'pointer';
+              nameEl.style.textDecoration = 'underline';
+              nameEl.title = 'Jump to most recent stroke';
+              nameEl.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                jumpToUserMostRecentAction(u);
+                usersPanelEl?.classList.remove('is-open');
+              });
             }
           });
         };
@@ -2386,7 +2461,7 @@
       recordAdd = function (el) {
         _origRecordAddJump(el);
         const name = typeof getLocalDisplayIdentity === 'function' ? getLocalDisplayIdentity().name : (typeof getCurrentUser === 'function' ? getCurrentUser() : '');
-        if (el && name) recordUserActionForElement(el, name);
+        if (el && name) recordUserActionForElement(el, name, Date.now());
         syncUsersButtonCount();
       };
 
@@ -2398,7 +2473,7 @@
             const senderName = (typeof roomUsersMap !== 'undefined' ? roomUsersMap.get(msg.senderId)?.name : '') || (String(msg.userName || msg.username || msg.authorName || '').trim() || ('Anon_' + String(msg.senderId).slice(-4)));
             const sid = String(msg.syncId || msg.item?.syncId || '');
             const targetEl = findElementBySyncId(sid);
-            if (targetEl) recordUserActionForElement(targetEl, senderName);
+            if (targetEl) recordUserActionForElement(targetEl, senderName, Number(msg.sentAt) || Date.now());
           }
           syncUsersButtonCount();
         };
@@ -2411,6 +2486,7 @@
       };
 
       syncUsersButtonCount();
+      if (typeof renderUsersList === 'function') renderUsersList();
     }
 
     window.addEventListener('storage', (e) => {
@@ -2422,7 +2498,6 @@
       setInterval(refreshSignedInIdentityAndAnnounce, 5000);
       refreshSignedInIdentityAndAnnounce();
     }
-
-  </script>
+</script>
 </body>
 </html>
