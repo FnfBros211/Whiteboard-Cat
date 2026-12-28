@@ -46,15 +46,18 @@ function recordMessageInRoomState(roomId, msg) {
     });
   } else if (pType === 'item-upsert' && msg.item && msg.item.syncId) {
     const prevItem = st.items.get(msg.item.syncId) || {};
+    st.items.delete(msg.item.syncId);
     st.items.set(msg.item.syncId, { ...prevItem, ...msg.item });
   } else if (pType === 'batch-upsert' && Array.isArray(msg.elements)) {
     for (const entry of msg.elements) {
       if (!entry || !entry.syncId) continue;
       if (entry.kind === 'item' && entry.item) {
         const prevItem = st.items.get(entry.syncId) || {};
+        st.items.delete(entry.syncId);
         st.items.set(entry.syncId, { ...prevItem, ...entry.item, syncId: entry.syncId });
       } else if (entry.kind === 'svg' && entry.tag && entry.attrs) {
         const prev = st.shapes.get(entry.syncId) || { tag: entry.tag, attrs: {} };
+        st.shapes.delete(entry.syncId);
         st.shapes.set(entry.syncId, {
           tag: entry.tag || prev.tag,
           attrs: { ...prev.attrs, ...entry.attrs, 'data-sync-id': entry.syncId },
