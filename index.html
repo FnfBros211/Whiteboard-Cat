@@ -1749,8 +1749,10 @@
 
     function syncAuthUi(){
       const user=getCurrentUser();
+      const actor=typeof getVerifiedGitHubActor==='function'?getVerifiedGitHubActor():null;
       if(user){
-        if(mmAuthUserLabel){mmAuthUserLabel.textContent=`Signed in as ${user}`;mmAuthUserLabel.style.display='';}
+        const ghTag=actor&&actor.login?` (@${actor.login})`:'';
+        if(mmAuthUserLabel){mmAuthUserLabel.textContent=`Signed in as ${user}${ghTag}`;mmAuthUserLabel.style.display='';}
         if(mmAuthUsernameInput)mmAuthUsernameInput.style.display='none';
         if(mmAuthLoginBtn)mmAuthLoginBtn.style.display='none';
         if(mmAuthLogoutBtn)mmAuthLogoutBtn.style.display='';
@@ -1763,17 +1765,166 @@
       renderSavedWhiteboardsList();
     }
 
-    function handleLogin(){
+
+    const LS_USERNAME_REGISTRY_KEY='wbcat_username_registry_v1';
+    const LS_GITHUB_ACTOR_KEY='wbcat_github_actor_v1';
+    const REGISTRY_FILE_PATH='users/usernames.json';
+
+    function readLocalRegistry(){
+      try{
+        const raw=localStorage.getItem(LS_USERNAME_REGISTRY_KEY);
+        const parsed=raw?JSON.parse(raw):{};
+        return parsed&&typeof parsed==='object'?parsed:{};
+      }catch(_e){return {};}
+    }
+
+    function writeLocalRegistry(reg){
+      try{localStorage.setItem(LS_USERNAME_REGISTRY_KEY,JSON.stringify(reg));}catch(_e){}
+    }
+
+    function getVerifiedGitHubActor(){
+      try{
+        const raw=localStorage.getItem(LS_GITHUB_ACTOR_KEY);
+        return raw?JSON.parse(raw):null;
+      }catch(_e){return null;}
+    }
+
+    function setVerifiedGitHubActor(actor){
+      try{
+        if(actor)localStorage.setItem(LS_GITHUB_ACTOR_KEY,JSON.stringify(actor));
+        else localStorage.removeItem(LS_GITHUB_ACTOR_KEY);
+      }catch(_e){}
+    }
+
+    async function fetchAuthenticatedGitHubUser(token){
+      if(!token)return null;
+      const resp=await fetch('https://api.github.com/user',{
+        headers:{'Accept':'application/vnd.github+json','Authorization':'Bearer '+token},
+        cache:'no-store'
+      });
+      if(!resp.ok)throw new Error(`GitHub auth check failed (HTTP ${resp.status})`);
+      const data=await resp.json();
+      if(!data||!data.login)throw new Error('Could not read GitHub account login.');
+      return {login:String(data.login),id:Number(data.id)||0};
+    }
+
+    async function fetchRepoUsernameRegistry(cfg){
+      const localReg=readLocalRegistry();
+      if(!cfg||!cfg.owner||!cfg.repo)return {registry:localReg,sha:undefined,remoteAvailable:false};
+      const apiUrl=`https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${REGISTRY_FILE_PATH}?ref=${encodeURIComponent(cfg.branch||'main')}`;
+      const headers={'Accept':'application/vnd.github+json'};
+      if(cfg.token)headers['Authorization']='Bearer '+cfg.token;
+      const resp=await fetch(apiUrl,{headers,cache:'no-store'});
+      if(resp.status===404){
+        return {registry:localReg,sha:undefined,remoteAvailable:true};
+      }
+      if(!resp.ok){
+        throw new Error(`Could not load username registry (HTTP ${resp.status})`);
+      }
+      const json=await resp.json();
+      let remoteReg={};
+      try{
+        const decoded=JSON.parse(fromBase64Utf8(json.content));
+        if(decoded&&typeof decoded==='object')remoteReg=decoded;
+      }catch(_e){}
+      const merged={...localReg,...remoteReg};
+      writeLocalRegistry(merged);
+      return {registry:merged,sha:json.sha,remoteAvailable:true};
+    }
+
+    async function saveRepoUsernameRegistry(cfg,reg,sha){
+      writeLocalRegistry(reg);
+      if(!cfg||!cfg.owner||!cfg.repo||!cfg.token)return false;
+      const apiUrl=`https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${REGISTRY_FILE_PATH}`;
+      const headers={'Accept':'application/vnd.github+json','Authorization':'Bearer '+cfg.token,'Content-Type':'application/json'};
+      const body={
+        message:'Claim/sync whiteboard username to GitHub account',
+        content:toBase64Utf8(JSON.stringify(reg,null,2)),
+        branch:cfg.branch||'main'
+      };
+      if(sha)body.sha=sha;
+      const putResp=await fetch(apiUrl,{method:'PUT',headers,body:JSON.stringify(body)});
+      if(!putResp.ok){
+        const errText=await putResp.text();
+        throw new Error(`Failed saving username registry (HTTP ${putResp.status}): ${errText.slice(0,120)}`);
+      }
+      return true;
+    }
+
+    async function claimOrVerifyUsernameWithGitHub(rawUsername){
+      const cleanName=String(rawUsername||'').trim().replace(/[^a-zA-Z0-9._-]/g,'');
+      if(!cleanName)return {ok:false,message:'Enter a valid username.'};
+      const key=cleanName.toLowerCase();
+      const cfg=typeof getGhConfig==='function'?getGhConfig():{};
+      let actor=getVerifiedGitHubActor();
+
+      if(cfg.token){
+        actor=await fetchAuthenticatedGitHubUser(cfg.token);
+        setVerifiedGitHubActor(actor);
+      }
+
+      if(!actor||!actor.login){
+        return {
+          ok:false,
+          message:'Connect your GitHub Personal Access Token in Options -> More first so your username is permanently tied to your GitHub account.'
+        };
+      }
+
+      const {registry,sha}=await fetchRepoUsernameRegistry(cfg);
+      const existing=registry[key];
+      if(existing){
+        const sameId=existing.githubId&&actor.id&&Number(existing.githubId)===Number(actor.id);
+        const sameLogin=String(existing.githubLogin||'').toLowerCase()===actor.login.toLowerCase();
+        if(!sameId&&!sameLogin){
+          return {
+            ok:false,
+            message:`Username "${cleanName}" is already claimed by GitHub user @${existing.githubLogin} and cannot be used by another account.`
+          };
+        }
+        registry[key]={
+          username:existing.username||cleanName,
+          githubLogin:actor.login,
+          githubId:actor.id,
+          claimedAt:existing.claimedAt||new Date().toISOString(),
+          lastVerifiedAt:new Date().toISOString()
+        };
+        await saveRepoUsernameRegistry(cfg,registry,sha);
+        return {ok:true,username:cleanName,actor};
+      }
+
+      registry[key]={
+        username:cleanName,
+        githubLogin:actor.login,
+        githubId:actor.id,
+        claimedAt:new Date().toISOString(),
+        lastVerifiedAt:new Date().toISOString()
+      };
+      await saveRepoUsernameRegistry(cfg,registry,sha);
+      return {ok:true,username:cleanName,actor};
+    }
+
+    async function handleLogin(){
       const raw=String(mmAuthUsernameInput?.value||'').trim().replace(/[^a-zA-Z0-9._-]/g,'');
       if(!raw){
         if(mmStatusEl)mmStatusEl.textContent='Enter a username to log in before creating a whiteboard.';
         mmAuthUsernameInput?.focus();
         return;
       }
-      try{localStorage.setItem(LS_USER_KEY,raw);}catch(_e){}
-      if(mmAuthUsernameInput)mmAuthUsernameInput.value='';
-      if(mmStatusEl)mmStatusEl.textContent=`Logged in as ${raw}.`;
-      syncAuthUi();
+      if(mmStatusEl)mmStatusEl.textContent=`Verifying "${raw}" with GitHub...`;
+      try{
+        const res=await claimOrVerifyUsernameWithGitHub(raw);
+        if(!res.ok){
+          if(mmStatusEl)mmStatusEl.textContent=res.message;
+          mmAuthUsernameInput?.focus();
+          return;
+        }
+        try{localStorage.setItem(LS_USER_KEY,res.username);}catch(_e){}
+        if(mmAuthUsernameInput)mmAuthUsernameInput.value='';
+        if(mmStatusEl)mmStatusEl.textContent=`Logged in as ${res.username} (locked to GitHub @${res.actor.login}).`;
+        syncAuthUi();
+      }catch(err){
+        if(mmStatusEl)mmStatusEl.textContent=`Login check failed: ${err.message}`;
+      }
     }
 
     function handleLogout(){
