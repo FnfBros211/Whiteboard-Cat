@@ -177,6 +177,7 @@ wss.on('connection', (ws) => {
     }
     if (!msg || typeof msg !== 'object') return;
 
+    if (msg.senderId) ws.peerId = String(msg.senderId);
     const targetRoom = String(msg.room || ws.joinedRoom || '')
       .trim()
       .replace(/[^a-zA-Z0-9-]/g, '');
@@ -212,7 +213,21 @@ wss.on('connection', (ws) => {
   });
 
   ws.on('close', () => {
+    const roomToNotify = ws.joinedRoom;
     leaveRoom(ws);
+    if (roomToNotify && rooms.has(roomToNotify)) {
+      const leaveMsg = JSON.stringify({
+        type: 'user-leave',
+        room: roomToNotify,
+        senderId: ws.peerId || '',
+        active: false,
+      });
+      for (const client of rooms.get(roomToNotify)) {
+        if (client !== ws && client.readyState === 1) {
+          try { client.send(leaveMsg); } catch (_e) {}
+        }
+      }
+    }
   });
 
   ws.on('error', () => {
