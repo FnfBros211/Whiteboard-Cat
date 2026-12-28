@@ -37,27 +37,39 @@ function getOrCreateRoomState(roomId) {
   return st;
 }
 
+function isAnonymousDisplayName(name) {
+  const s = String(name || '').trim();
+  return !s || /^anon[_-]/i.test(s);
+}
+
 function upsertRoomUser(roomId, msg, forceActive = null) {
   if (!roomId || !msg || typeof msg !== 'object') return null;
   const st = getOrCreateRoomState(roomId);
-  const rawName = String(msg.userName || msg.authorName || msg.username || '').trim();
+  const rawName = String(msg.userName || msg.username || msg.authorName || '').trim();
+  const hasRealName = Boolean(rawName) && !isAnonymousDisplayName(rawName);
   const peerId = String(msg.senderId || msg.peerId || '').trim();
   const displayName = rawName || (peerId ? `Anon_${peerId.slice(-4)}` : '');
-  const key = normalizeUserKey(displayName) || (peerId ? `peer:${peerId}` : '');
+  const key = hasRealName
+    ? normalizeUserKey(rawName)
+    : (peerId ? `peer:${peerId}` : normalizeUserKey(displayName));
   if (!key) return null;
 
   const existing = st.users.get(key) || {
     peerId: peerId || key,
     name: displayName,
-    isAnon: !rawName,
+    isAnon: !hasRealName,
     active: true,
     firstSeen: Date.now(),
     lastSeen: Date.now(),
   };
 
-  if (displayName) existing.name = displayName;
+  if (hasRealName) {
+    existing.name = rawName;
+    existing.isAnon = false;
+  } else if (!existing.name) {
+    existing.name = displayName;
+  }
   if (peerId) existing.peerId = peerId;
-  if (rawName) existing.isAnon = false;
   if (typeof forceActive === 'boolean') {
     existing.active = forceActive;
   } else if (typeof msg.active === 'boolean') {
@@ -67,7 +79,6 @@ function upsertRoomUser(roomId, msg, forceActive = null) {
   }
   existing.lastSeen = Date.now();
 
-  // Re-insert so the map preserves/updates entry cleanly without ever deleting past users
   st.users.set(key, existing);
   return existing;
 }
