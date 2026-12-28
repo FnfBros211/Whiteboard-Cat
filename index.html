@@ -157,6 +157,35 @@
     #app.is-dark .mm-saved-title{color:#93c5fd}
     #app.is-dark .mm-saved-item{background:#0f172a;border-color:#334155;color:#e2e8f0}
     #app.is-dark .mm-saved-open{color:#60a5fa}
+        #users-panel{position:fixed;top:144px;left:492px;width:340px;max-height:420px;display:none;flex-direction:column;background:#e5e7eb;border:1px solid #6b7280;box-shadow:2px 4px 14px rgba(17,24,39,.22);z-index:28;color:#111827}
+    #users-panel.is-open{display:flex}
+    #app.is-right-ui #users-panel{left:auto;right:492px}
+    .users-search-bar{display:none;padding:6px 8px;background:#d1d5db;border-bottom:1px solid #9ca3af;gap:6px;align-items:center}
+    .users-search-bar.is-open{display:flex}
+    #users-search-input{flex:1;height:28px;padding:3px 8px;font-size:12.5px;border:1px solid #6b7280;background:#fff;color:#111827;outline:none;user-select:text;-webkit-user-select:text}
+    .users-list{flex:1;overflow-y:auto;padding:8px 10px;display:flex;flex-direction:column;gap:8px;background:#e5e7eb}
+    .user-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:46px;padding:2px 4px}
+    .user-row-left{display:flex;align-items:center;gap:12px;min-width:0;flex:1}
+    .user-avatar-wrap{position:relative;width:36px;height:36px;flex-shrink:0}
+    .user-avatar-circle{width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:13px;overflow:hidden}
+    .user-status-dot{position:absolute;right:0;bottom:0;width:10px;height:10px;border-radius:50%;border:1.5px solid #e5e7eb;background:#22c55e}
+    .user-status-dot.is-idle{background:#9ca3af}
+    .user-name-label{font-size:14.5px;color:#2563eb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
+    .user-opts-btn{height:38px;padding:0 12px;background:linear-gradient(180deg,#f3f4f6 0%,#e5e7eb 100%);border:1px solid #9ca3af;border-radius:2px;color:#111827;font-size:13.5px;cursor:pointer;flex-shrink:0}
+    .user-opts-btn:hover{background:#ffffff}
+    .users-footer{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px;background:#e5e7eb;border-top:1px solid #9ca3af}
+    .users-foot-btn{height:44px;background:linear-gradient(180deg,#f3f4f6 0%,#e2e5ea 100%);border:1px solid #9ca3af;border-radius:2px;color:#111827;font-size:13.5px;font-weight:500;cursor:pointer}
+    .users-foot-btn:hover,.users-foot-btn.is-active{background:#dbeafe;border-color:#2563eb;color:#1d4ed8}
+    .user-action-menu{position:fixed;background:#f8fafc;border:1px solid #6b7280;box-shadow:0 4px 12px rgba(0,0,0,.18);z-index:35;display:none;flex-direction:column;min-width:150px}
+    .user-action-menu.is-open{display:flex}
+    .user-action-menu button{padding:7px 12px;text-align:left;background:none;border:none;border-bottom:1px solid #e5e7eb;font-size:12.5px;color:#111827;cursor:pointer}
+    .user-action-menu button:last-child{border-bottom:none}
+    .user-action-menu button:hover{background:#eff6ff}
+    #app.is-dark #users-panel,#app.is-dark .users-list,#app.is-dark .users-footer{background:#1e293b;border-color:#475569;color:#f8fafc}
+    #app.is-dark .user-name-label{color:#60a5fa}
+    #app.is-dark .user-opts-btn,#app.is-dark .users-foot-btn{background:#334155;border-color:#475569;color:#f1f5f9}
+    #app.is-dark .user-status-dot{border-color:#1e293b}
+
     #gh-modal-backdrop{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(17,24,39,.45);z-index:60}
     #gh-modal-backdrop.is-open{display:flex}
     #gh-modal{width:420px;max-width:94vw;background:#f8fafc;border:1px solid #94a3b8;border-radius:6px;padding:16px;display:flex;flex-direction:column;gap:10px;color:#0f172a;box-shadow:0 12px 30px rgba(15,23,42,.28)}
@@ -237,6 +266,17 @@
       <button class="opt-btn" type="button" data-opt="pdf"><svg viewBox="0 0 32 24" aria-hidden="true"><line x1="16" y1="4.5" x2="16" y2="14.5" stroke="#374151" stroke-width="2.1" stroke-linecap="round"/><polyline points="11.8,10.8 16,15 20.2,10.8" fill="none" stroke="#374151" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/><line x1="9" y1="19" x2="23" y2="19" stroke="#374151" stroke-width="2.1" stroke-linecap="round"/></svg><span>PDF</span></button>
       <button class="opt-btn" type="button" data-opt="more"><svg viewBox="0 0 32 24" aria-hidden="true"><circle cx="16" cy="6.2" r="2" fill="#374151"/><circle cx="16" cy="12" r="2" fill="#374151"/><circle cx="16" cy="17.8" r="2" fill="#374151"/></svg><span>More</span></button>
     </div>
+    <div id="users-panel" role="region" aria-label="Room users">
+      <div id="users-search-bar" class="users-search-bar">
+        <input id="users-search-input" type="text" placeholder="Search username or anon ID..." autocomplete="off" />
+      </div>
+      <div id="users-list" class="users-list"></div>
+      <div class="users-footer">
+        <button id="users-who-drew-btn" class="users-foot-btn" type="button" aria-pressed="false">Who drew what?</button>
+        <button id="users-search-btn" class="users-foot-btn" type="button" aria-pressed="false">Search User</button>
+      </div>
+    </div>
+    <div id="user-action-menu" class="user-action-menu" role="menu"></div>
     <input id="pic-file-input" type="file" accept="image/*" />
     <div id="text-modal-backdrop" role="dialog" aria-modal="true" aria-label="Add text">
       <div id="text-modal">
@@ -1661,6 +1701,417 @@
     const initialRoomParam=new URLSearchParams(window.location.search).get('room');
     if(initialRoomParam&&normalizeRoomCode(initialRoomParam))enterBoard(initialRoomParam);
     scheduleRender();
+
+    // --- Users List, Anonymous ID, Presence & "Who drew what?" ---
+    const WB_ANON_ID_KEY='wbcat_anon_id_v1';
+    const usersPanelEl=document.getElementById('users-panel');
+    const usersListEl=document.getElementById('users-list');
+    const usersSearchBarEl=document.getElementById('users-search-bar');
+    const usersSearchInputEl=document.getElementById('users-search-input');
+    const usersWhoDrewBtn=document.getElementById('users-who-drew-btn');
+    const usersSearchBtn=document.getElementById('users-search-btn');
+    const userActionMenuEl=document.getElementById('user-action-menu');
+    const roomUsersMap=new Map();
+    const elementAuthorsMap=new Map();
+    let whoDrewWhatEnabled=false;
+    let userSearchOpen=false;
+    let userSearchQuery='';
+    const AVATAR_COLORS=['#dc5f68','#d49b6a','#254ed8','#1f2937','#b5892a','#0d9488','#7c3aed','#db2777'];
+
+    function getOrCreateAnonId(){
+      try{
+        let anon=String(localStorage.getItem(WB_ANON_ID_KEY)||'').trim();
+        if(!/^anon\.[0-9]{4}$/.test(anon)){
+          const num=Math.floor(1000+Math.random()*9000);
+          anon=`anon.${num}`;
+          localStorage.setItem(WB_ANON_ID_KEY,anon);
+        }
+        return anon;
+      }catch(_e){
+        return `anon.${Math.floor(1000+Math.random()*9000)}`;
+      }
+    }
+    function getLocalDisplayIdentity(){
+      const loggedUser=typeof getCurrentUser==='function'?getCurrentUser():'';
+      const anonId=getOrCreateAnonId();
+      return {
+        peerId:WB_SYNC_PEER_ID,
+        name:loggedUser||anonId,
+        isLoggedIn:Boolean(loggedUser),
+        anonId,
+        active:true,
+        lastSeen:Date.now()
+      };
+    }
+    function getAvatarColorForName(name){
+      let h=0;
+      const s=String(name||'anon');
+      for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))>>>0;
+      return AVATAR_COLORS[h%AVATAR_COLORS.length];
+    }
+    function getInitialsForName(name){
+      const clean=String(name||'').replace(/^anon\./i,'').trim();
+      return (clean.slice(0,2)||'?').toUpperCase();
+    }
+    function upsertRoomUser(info){
+      if(!info||!info.peerId)return;
+      const prev=roomUsersMap.get(info.peerId)||{};
+      roomUsersMap.set(info.peerId,{
+        peerId:info.peerId,
+        name:info.name||prev.name||getOrCreateAnonId(),
+        isLoggedIn:typeof info.isLoggedIn==='boolean'?info.isLoggedIn:Boolean(prev.isLoggedIn),
+        active:info.active!==false,
+        lastSeen:Date.now()
+      });
+      renderUsersList();
+    }
+    function announceLocalUserPresence(){
+      const me=getLocalDisplayIdentity();
+      upsertRoomUser(me);
+      publishRoomSyncMessage({
+        type:'user-presence',
+        peerId:me.peerId,
+        name:me.name,
+        isLoggedIn:me.isLoggedIn,
+        active:true
+      });
+    }
+    function closeUserActionMenu(){
+      userActionMenuEl?.classList.remove('is-open');
+      userActionMenuEl.innerHTML='';
+    }
+    function openUserActionMenu(anchorBtn,userInfo){
+      if(!userActionMenuEl||!anchorBtn)return;
+      const rect=anchorBtn.getBoundingClientRect();
+      userActionMenuEl.innerHTML='';
+      const highlightBtn=document.createElement('button');
+      highlightBtn.type='button';
+      highlightBtn.textContent='Select their elements';
+      highlightBtn.addEventListener('click',()=>{
+        const matching=getAllSelectableElements().filter((el)=>{
+          const sid=el?.dataset?.syncId||'';
+          return sid&&elementAuthorsMap.get(sid)===userInfo.name;
+        });
+        setActiveTool('select');
+        selectedElements.clear();
+        matching.forEach((el)=>selectedElements.add(el));
+        updateSelectionVisuals();
+        closeUserActionMenu();
+        usersPanelEl?.classList.remove('is-open');
+      });
+      const copyIdBtn=document.createElement('button');
+      copyIdBtn.type='button';
+      copyIdBtn.textContent='Copy name';
+      copyIdBtn.addEventListener('click',()=>{
+        navigator.clipboard?.writeText(userInfo.name).catch(()=>{});
+        closeUserActionMenu();
+      });
+      userActionMenuEl.append(highlightBtn,copyIdBtn);
+      userActionMenuEl.style.top=`${Math.min(window.innerHeight-90,rect.bottom+2)}px`;
+      userActionMenuEl.style.left=`${Math.max(8,Math.min(window.innerWidth-170,rect.left-60))}px`;
+      userActionMenuEl.classList.add('is-open');
+    }
+
+    function renderUsersList(){
+      if(!usersListEl)return;
+      const me=getLocalDisplayIdentity();
+      if(!roomUsersMap.has(me.peerId))roomUsersMap.set(me.peerId,me);
+      const q=userSearchQuery.trim().toLowerCase();
+      const entries=Array.from(roomUsersMap.values()).filter((u)=>{
+        if(!q)return true;
+        return String(u.name||'').toLowerCase().includes(q);
+      });
+      entries.sort((a,b)=>{
+        if(a.peerId===me.peerId)return -1;
+        if(b.peerId===me.peerId)return 1;
+        return String(a.name||'').localeCompare(String(b.name||''));
+      });
+      usersListEl.innerHTML='';
+      if(entries.length===0){
+        const empty=document.createElement('div');
+        empty.style.fontSize='13px';
+        empty.style.color='#4b5563';
+        empty.style.padding='8px 4px';
+        empty.textContent='No matching users in this room.';
+        usersListEl.appendChild(empty);
+        return;
+      }
+      entries.forEach((u)=>{
+        const isYou=u.peerId===me.peerId;
+        const row=document.createElement('div');
+        row.className='user-row';
+
+        const left=document.createElement('div');
+        left.className='user-row-left';
+
+        const avatarWrap=document.createElement('div');
+        avatarWrap.className='user-avatar-wrap';
+
+        const circle=document.createElement('div');
+        circle.className='user-avatar-circle';
+        circle.style.background=getAvatarColorForName(u.name);
+        circle.textContent=getInitialsForName(u.name);
+
+        const dot=document.createElement('span');
+        dot.className='user-status-dot'+(u.active===false?' is-idle':'');
+
+        avatarWrap.append(circle,dot);
+
+        const nameEl=document.createElement('span');
+        nameEl.className='user-name-label';
+        nameEl.textContent=isYou?`${u.name} (you)`:u.name;
+        nameEl.title=nameEl.textContent;
+
+        left.append(avatarWrap,nameEl);
+        row.appendChild(left);
+
+        if(!isYou){
+          const optBtn=document.createElement('button');
+          optBtn.type='button';
+          optBtn.className='user-opts-btn';
+          optBtn.textContent='Options';
+          optBtn.addEventListener('click',(ev)=>{
+            ev.stopPropagation();
+            openUserActionMenu(optBtn,u);
+          });
+          row.appendChild(optBtn);
+        }
+
+        usersListEl.appendChild(row);
+      });
+    }
+
+    function applyWhoDrewWhatOverlay(){
+      const existing=textLayer.querySelectorAll('.wb-author-tag');
+      existing.forEach((n)=>n.remove());
+      if(!whoDrewWhatEnabled)return;
+      getAllSelectableElements().forEach((el)=>{
+        const sid=el?.dataset?.syncId||'';
+        const author=elementAuthorsMap.get(sid);
+        if(!author)return;
+        const b=getWorldBoundsForElement(el);
+        if(!b)return;
+        const tag=document.createElement('div');
+        tag.className='board-text-item wb-author-tag';
+        tag.style.fontSize='12px';
+        tag.style.padding='2px 5px';
+        tag.style.background='rgba(255,255,255,0.88)';
+        tag.style.color='#1d4ed8';
+        tag.style.border='1px solid #93c5fd';
+        tag.style.pointerEvents='none';
+        tag.textContent=author;
+        setHtmlItemWorldPosition(tag,b.x,Math.max(0,b.y-18));
+        textLayer.appendChild(tag);
+      });
+    }
+
+    function setUsersPanelOpen(open){
+      if(!usersPanelEl)return;
+      usersPanelEl.classList.toggle('is-open',open);
+      closeUserActionMenu();
+      if(open){
+        announceLocalUserPresence();
+        publishRoomSyncMessage({type:'users-request'});
+        renderUsersList();
+      }
+    }
+
+    optionsSubmenu.addEventListener('click',(e)=>{
+      const btn=e.target.closest('.opt-btn[data-opt]');
+      if(!btn||btn.dataset.opt!=='users')return;
+      const nextOpen=!usersPanelEl?.classList.contains('is-open');
+      setOptionsSubmenuOpen(false);
+      setUsersPanelOpen(nextOpen);
+    });
+
+    let whoDrewSwipeArmed=false;
+    let whoDrewResultModalEl=null;
+
+    function ensureWhoDrewResultModal(){
+      if(whoDrewResultModalEl)return whoDrewResultModalEl;
+      const backdrop=document.createElement('div');
+      backdrop.id='wb-who-drew-modal';
+      backdrop.style.cssText='position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(15,23,42,0.55);z-index:70;';
+      backdrop.innerHTML=`
+        <div style="width:360px;max-width:92vw;background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:8px;padding:16px 18px;box-shadow:0 16px 36px rgba(0,0,0,0.45);display:flex;flex-direction:column;gap:12px;">
+          <div id="wb-wd-title" style="font-size:15px;font-weight:700;color:#93c5fd;">Who drew this?</div>
+          <div id="wb-wd-body" style="font-size:14px;line-height:1.45;color:#f1f5f9;"></div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+            <button id="wb-wd-close-btn" type="button" style="padding:7px 14px;border-radius:6px;border:1px solid #60a5fa;background:#eff6ff;color:#0f172a;font-size:13px;font-weight:600;cursor:pointer;">OK</button>
+          </div>
+        </div>`;
+      document.body.appendChild(backdrop);
+      backdrop.querySelector('#wb-wd-close-btn').addEventListener('click',()=>{
+        backdrop.style.display='none';
+      });
+      backdrop.addEventListener('click',(ev)=>{
+        if(ev.target===backdrop)backdrop.style.display='none';
+      });
+      whoDrewResultModalEl=backdrop;
+      return backdrop;
+    }
+
+    function showWhoDrewResult(authorName,el){
+      const modal=ensureWhoDrewResultModal();
+      const titleEl=modal.querySelector('#wb-wd-title');
+      const bodyEl=modal.querySelector('#wb-wd-body');
+      const tag=el?.tagName?el.tagName.toLowerCase():'element';
+      titleEl.textContent='Who drew what?';
+      bodyEl.textContent=authorName
+        ? `This ${tag} was created by ${authorName}.`
+        : `No author recorded yet for this ${tag} (drawn before tracking or locally).`;
+      modal.style.display='flex';
+    }
+
+    function findElementBySwipeSegment(a,b,cx,cy){
+      const candidates=getAllSelectableElements().filter((el)=>!el.classList?.contains('wb-author-tag'));
+      for(const el of candidates){
+        if(el&&el.parentNode&&doesSegmentTouchElement(a,b,el))return el;
+      }
+      const hit=findSelectableAtClientPoint(cx,cy);
+      if(hit&&!hit.classList?.contains('wb-author-tag'))return hit;
+      return null;
+    }
+
+    let wbWhoDrewSwipe=null;
+    board.addEventListener('pointerdown',(e)=>{
+      if(!whoDrewSwipeArmed)return;
+      if(e.button!==0&&e.pointerType==='mouse')return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      board.setPointerCapture(e.pointerId);
+      const pt=screenToWorld(e.clientX,e.clientY);
+      wbWhoDrewSwipe={pointerId:e.pointerId,lastPt:pt,matchedEl:null};
+    },true);
+
+    board.addEventListener('pointermove',(e)=>{
+      if(!whoDrewSwipeArmed||!wbWhoDrewSwipe||e.pointerId!==wbWhoDrewSwipe.pointerId)return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const pt=screenToWorld(e.clientX,e.clientY);
+      const hit=findElementBySwipeSegment(wbWhoDrewSwipe.lastPt,pt,e.clientX,e.clientY);
+      wbWhoDrewSwipe.lastPt=pt;
+      if(hit&&!wbWhoDrewSwipe.matchedEl){
+        wbWhoDrewSwipe.matchedEl=hit;
+      }
+    },true);
+
+    board.addEventListener('pointerup',(e)=>{
+      if(!whoDrewSwipeArmed||!wbWhoDrewSwipe||e.pointerId!==wbWhoDrewSwipe.pointerId)return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if(board.hasPointerCapture(e.pointerId))board.releasePointerCapture(e.pointerId);
+      const targetEl=wbWhoDrewSwipe.matchedEl||findElementBySwipeSegment(wbWhoDrewSwipe.lastPt,wbWhoDrewSwipe.lastPt,e.clientX,e.clientY);
+      wbWhoDrewSwipe=null;
+      whoDrewSwipeArmed=false;
+      usersWhoDrewBtn?.classList.remove('is-active');
+      usersWhoDrewBtn?.setAttribute('aria-pressed','false');
+      board.style.cursor='';
+      if(targetEl){
+        const sid=targetEl?.dataset?.syncId||'';
+        const author=sid?elementAuthorsMap.get(sid):'';
+        showWhoDrewResult(author,targetEl);
+      }
+    },true);
+
+    usersWhoDrewBtn?.addEventListener('click',()=>{
+      whoDrewSwipeArmed=true;
+      usersWhoDrewBtn.classList.add('is-active');
+      usersWhoDrewBtn.setAttribute('aria-pressed','true');
+      usersPanelEl?.classList.remove('is-open');
+      board.style.cursor='crosshair';
+      window.alert('Swipe on a line to see who drew that line');
+    });
+
+    usersSearchBtn?.addEventListener('click',()=>{
+      userSearchOpen=!userSearchOpen;
+      usersSearchBtn.classList.toggle('is-active',userSearchOpen);
+      usersSearchBtn.setAttribute('aria-pressed',String(userSearchOpen));
+      usersSearchBarEl?.classList.toggle('is-open',userSearchOpen);
+      if(userSearchOpen){
+        usersSearchInputEl?.focus();
+      }else{
+        userSearchQuery='';
+        if(usersSearchInputEl)usersSearchInputEl.value='';
+        renderUsersList();
+      }
+    });
+
+    usersSearchInputEl?.addEventListener('input',()=>{
+      userSearchQuery=usersSearchInputEl.value||'';
+      renderUsersList();
+    });
+
+    document.addEventListener('click',(e)=>{
+      if(userActionMenuEl?.classList.contains('is-open')&&!e.target.closest('#user-action-menu')&&!e.target.closest('.user-opts-btn')){
+        closeUserActionMenu();
+      }
+      if(usersPanelEl?.classList.contains('is-open')&&!e.target.closest('#users-panel')&&!e.target.closest('[data-opt="users"]')){
+        setUsersPanelOpen(false);
+      }
+    });
+
+    // Track authors on local draws/adds and incoming sync packets
+    const _origPublishForAuthor=publishRoomSyncMessage;
+    publishRoomSyncMessage=function(payload){
+      const me=getLocalDisplayIdentity();
+      const enriched={...payload,authorName:payload.authorName||me.name,authorIsLoggedIn:typeof payload.authorIsLoggedIn==='boolean'?payload.authorIsLoggedIn:me.isLoggedIn};
+      if(enriched.syncId)elementAuthorsMap.set(String(enriched.syncId),enriched.authorName);
+      if(enriched.item&&enriched.item.syncId)elementAuthorsMap.set(String(enriched.item.syncId),enriched.authorName);
+      if(Array.isArray(enriched.elements)){
+        enriched.elements.forEach((entry)=>{if(entry&&entry.syncId)elementAuthorsMap.set(String(entry.syncId),enriched.authorName);});
+      }
+      return _origPublishForAuthor(enriched);
+    };
+
+    const _origHandlePacketForUsers=handleIncomingRoomPacket;
+    handleIncomingRoomPacket=function(msg){
+      if(msg&&msg.senderId&&msg.senderId!==WB_SYNC_PEER_ID){
+        const displayName=msg.authorName||msg.name||(`anon.${String(msg.senderId).slice(-4)}`);
+        upsertRoomUser({
+          peerId:msg.senderId,
+          name:displayName,
+          isLoggedIn:Boolean(msg.authorIsLoggedIn||msg.isLoggedIn),
+          active:msg.type!=='user-leave'
+        });
+        if(msg.syncId)elementAuthorsMap.set(String(msg.syncId),displayName);
+        if(msg.item&&msg.item.syncId)elementAuthorsMap.set(String(msg.item.syncId),displayName);
+        if(Array.isArray(msg.elements)){
+          msg.elements.forEach((entry)=>{if(entry&&entry.syncId)elementAuthorsMap.set(String(entry.syncId),displayName);});
+        }
+      }
+      if(msg&&msg.type==='users-request'){
+        const me=getLocalDisplayIdentity();
+        publishRoomSyncMessage({type:'user-presence',peerId:me.peerId,name:me.name,isLoggedIn:me.isLoggedIn,active:true});
+      }
+      if(msg&&msg.type==='user-presence'&&msg.peerId){
+        upsertRoomUser({
+          peerId:msg.peerId,
+          name:msg.name||getOrCreateAnonId(),
+          isLoggedIn:Boolean(msg.isLoggedIn),
+          active:msg.active!==false
+        });
+      }
+      if(msg&&msg.type==='user-leave'&&msg.peerId){
+        const existing=roomUsersMap.get(msg.peerId);
+        if(existing){roomUsersMap.set(msg.peerId,{...existing,active:false});renderUsersList();}
+      }
+      _origHandlePacketForUsers(msg);
+      if(whoDrewWhatEnabled)applyWhoDrewWhatOverlay();
+    };
+
+    const _origEnterBoardForUsers=enterBoard;
+    enterBoard=async function(code){
+      await _origEnterBoardForUsers(code);
+      announceLocalUserPresence();
+      publishRoomSyncMessage({type:'users-request'});
+    };
+    window.addEventListener('beforeunload',()=>{
+      const me=getLocalDisplayIdentity();
+      publishRoomSyncMessage({type:'user-leave',peerId:me.peerId,name:me.name,isLoggedIn:me.isLoggedIn,active:false});
+    });
+    announceLocalUserPresence();
+
   </script>
 </body>
 </html>
