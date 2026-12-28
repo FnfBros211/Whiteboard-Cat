@@ -1,4 +1,4 @@
-// Relay server for Whiteboard Cat live rooms with in-memory room state caching
+// Relay server for Whiteboard Cat live rooms with in-memory room state & roster caching
 // Install: npm init -y && npm install ws
 // Run: PORT=8080 node server.js
 
@@ -17,23 +17,109 @@ const wss = new WebSocketServer({ server });
 // Map<roomId, Set<WebSocket>>
 const rooms = new Map();
 
-// Map<roomId, { shapes: Map<syncId, { tag, attrs }>, items: Map<syncId, object> }>
+// Map<roomId, { shapes: Map<syncId, { tag, attrs }>, items: Map<syncId, object>, users: Map<string, object> }>
 const roomStates = new Map();
+
+function normalizeUserKey(name) {
+  return String(name || '').trim().toLowerCase();
+}
 
 function getOrCreateRoomState(roomId) {
   if (!roomStates.has(roomId)) {
     roomStates.set(roomId, {
       shapes: new Map(),
       items: new Map(),
+      users: new Map(),
     });
   }
-  return roomStates.get(roomId);
+  const st = roomStates.get(roomId);
+  if (!st.users) st.users = new Map();
+  return st;
+}
+
+function upsertRoomUser(roomId, msg, forceActive = null) {
+  if (!roomId || !msg || typeof msg !== 'object') return null;
+  const st = getOrCreateRoomState(roomId);
+  const rawName = String(msg.userName || msg.authorName || msg.username || '').trim();
+  const peerId = String(msg.senderId || msg.peerId || '').trim();
+  const displayName = rawName || (peerId ? `Anon_${peerId.slice(-4)}` : '');
+  const key = normalizeUserKey(displayName) || (peerId ? `peer:${peerId}` : '');
+  if (!key) return null;
+
+  const existing = st.users.get(key) || {
+    peerId: peerId || key,
+    name: displayName,
+    isAnon: !rawName,
+    active: true,
+    firstSeen: Date.now(),
+    lastSeen: Date.now(),
+  };
+
+  if (displayName) existing.name = displayName;
+  if (peerId) existing.peerId = peerId;
+  if (rawName) existing.isAnon = false;
+  if (typeof forceActive === 'boolean') {
+    existing.active = forceActive;
+  } else if (typeof msg.active === 'boolean') {
+    existing.active = msg.active;
+  } else {
+    existing.active = true;
+  }
+  existing.lastSeen = Date.now();
+
+  // Re-insert so the map preserves/updates entry cleanly without ever deleting past users
+  st.users.set(key, existing);
+  return existing;
+}
+
+function markRoomUserInactiveByPeer(roomId, peerId) {
+  if (!roomId || !peerId) return null;
+  const st = roomStates.get(roomId);
+  if (!st || !st.users) return null;
+  for (const u of st.users.values()) {
+    if (u.peerId === peerId) {
+      u.active = false;
+      u.lastSeen = Date.now();
+      return u;
+    }
+  }
+  return null;
+}
+
+function sendCachedRoomRoster(ws, roomId, targetSenderId) {
+  const st = roomStates.get(roomId);
+  if (!st || !st.users || st.users.size === 0) return;
+  const users = Array.from(st.users.values());
+  const payload = JSON.stringify({
+    type: 'room-users',
+    room: roomId,
+    senderId: 'server-cache',
+    targetSenderId: targetSenderId || '',
+    users,
+  });
+  if (ws && ws.readyState === 1) {
+    try { ws.send(payload); } catch (_e) {}
+  }
 }
 
 function recordMessageInRoomState(roomId, msg) {
   if (!roomId || !msg || typeof msg !== 'object') return;
   const st = getOrCreateRoomState(roomId);
   const pType = String(msg.type || '');
+
+  // Track users across join, presence, and drawing/item messages; never delete historical users
+  if (pType === 'presence-leave' || pType === 'user-leave') {
+    if (msg.senderId || msg.peerId) {
+      markRoomUserInactiveByPeer(roomId, String(msg.senderId || msg.peerId));
+    }
+    if (msg.userName || msg.authorName || msg.username) {
+      upsertRoomUser(roomId, msg, false);
+    }
+  } else if (pType !== 'sync-request' && pType !== 'sync-state' && pType !== 'room-users') {
+    if (msg.senderId || msg.userName || msg.authorName || msg.username) {
+      upsertRoomUser(roomId, msg, typeof msg.active === 'boolean' ? msg.active : true);
+    }
+  }
 
   if (pType === 'stroke-start' || pType === 'stroke-update' || pType === 'stroke-end') {
     const syncId = String(msg.syncId || msg.id || '');
@@ -97,22 +183,24 @@ function sendCachedRoomSnapshot(ws, roomId, targetSenderId) {
   if (!st) return;
   const shapes = Array.from(st.shapes.values());
   const items = Array.from(st.items.values());
-  if (shapes.length === 0 && items.length === 0) return;
-  const payload = JSON.stringify({
-    type: 'sync-state',
-    room: roomId,
-    senderId: 'server-cache',
-    targetSenderId: targetSenderId || '',
-    state: {
-      version: 1,
-      id: roomId,
-      shapes,
-      items,
-    },
-  });
-  if (ws && ws.readyState === 1) {
-    try { ws.send(payload); } catch (_e) {}
+  if (shapes.length > 0 || items.length > 0) {
+    const payload = JSON.stringify({
+      type: 'sync-state',
+      room: roomId,
+      senderId: 'server-cache',
+      targetSenderId: targetSenderId || '',
+      state: {
+        version: 1,
+        id: roomId,
+        shapes,
+        items,
+      },
+    });
+    if (ws && ws.readyState === 1) {
+      try { ws.send(payload); } catch (_e) {}
+    }
   }
+  sendCachedRoomRoster(ws, roomId, targetSenderId);
 }
 
 const roomCleanupTimers = new Map();
@@ -152,6 +240,9 @@ function joinRoom(ws, roomId) {
 function leaveRoom(ws) {
   const prev = ws.joinedRoom;
   if (!prev) return;
+  if (ws.peerId) {
+    markRoomUserInactiveByPeer(prev, ws.peerId);
+  }
   const set = rooms.get(prev);
   if (set) {
     set.delete(ws);
@@ -181,12 +272,17 @@ wss.on('connection', (ws) => {
     if (!msg || typeof msg !== 'object') return;
 
     if (msg.senderId) ws.peerId = String(msg.senderId);
+    if (msg.userName || msg.authorName || msg.username) {
+      ws.userName = String(msg.userName || msg.authorName || msg.username).trim();
+    }
+
     const targetRoom = String(msg.room || ws.joinedRoom || '')
       .trim()
       .replace(/[^a-zA-Z0-9-]/g, '');
 
     if (msg.type === 'join-room') {
       joinRoom(ws, targetRoom);
+      upsertRoomUser(targetRoom, msg, true);
       sendCachedRoomSnapshot(ws, targetRoom, msg.senderId || '');
       return;
     }
@@ -217,12 +313,14 @@ wss.on('connection', (ws) => {
 
   ws.on('close', () => {
     const roomToNotify = ws.joinedRoom;
+    const departedUser = ws.peerId ? markRoomUserInactiveByPeer(roomToNotify, ws.peerId) : null;
     leaveRoom(ws);
     if (roomToNotify && rooms.has(roomToNotify)) {
       const leaveMsg = JSON.stringify({
         type: 'user-leave',
         room: roomToNotify,
         senderId: ws.peerId || '',
+        userName: departedUser?.name || ws.userName || '',
         active: false,
       });
       for (const client of rooms.get(roomToNotify)) {
