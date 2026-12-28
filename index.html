@@ -1160,18 +1160,24 @@
       await saveRepoUsernameRegistry(cfg,registry,sha);
       return {ok:true,username:cleanName,actor};
     }
-    async function handleLogin(){
-      const raw=String(mmAuthUsernameInput?.value||'').trim().replace(/[^a-zA-Z0-9._-]/g,'');
-      if(!raw){if(mmStatusEl)mmStatusEl.textContent='Enter a username to log in before creating a whiteboard.';mmAuthUsernameInput?.focus();return;}
-      if(mmStatusEl)mmStatusEl.textContent=`Verifying "${raw}" with GitHub...`;
-      try{
-        const res=await claimOrVerifyUsernameWithGitHub(raw);
-        if(!res.ok){if(mmStatusEl)mmStatusEl.textContent=res.message;mmAuthUsernameInput?.focus();return;}
-        try{localStorage.setItem(LS_USER_KEY,res.username);}catch(_e){}
-        if(mmAuthUsernameInput)mmAuthUsernameInput.value='';
-        if(mmStatusEl)mmStatusEl.textContent=`Logged in as ${res.username} (locked to GitHub @${res.actor.login}).`;
-        syncAuthUi();
-      }catch(err){if(mmStatusEl)mmStatusEl.textContent=`Login check failed: ${err.message}`;}
+    async function handleLogin() {
+      const raw = String(mmAuthUsernameInput?.value || '').trim().replace(/[^a-zA-Z0-9._-]/g, '');
+      if (!raw) {
+        if (mmStatusEl) mmStatusEl.textContent = 'Enter a username to log in before creating a whiteboard.';
+        mmAuthUsernameInput?.focus();
+        return;
+      }
+      try {
+        localStorage.setItem(LS_USER_KEY, raw);
+      } catch (_e) {}
+      if (mmAuthUsernameInput) mmAuthUsernameInput.value = '';
+      if (mmStatusEl) mmStatusEl.textContent = `Logged in as ${raw}.`;
+      syncAuthUi();
+      if (typeof refreshSignedInIdentityAndAnnounce === 'function') {
+        refreshSignedInIdentityAndAnnounce();
+      } else if (typeof publishPresenceAnnounce === 'function') {
+        publishPresenceAnnounce();
+      }
     }
     function handleLogout(){try{localStorage.removeItem(LS_USER_KEY);}catch(_e){}if(mmStatusEl)mmStatusEl.textContent='Logged out. Log in to create a new whiteboard or delete your boards.';syncAuthUi();}
     mmAuthLoginBtn?.addEventListener('click',handleLogin);
@@ -2381,32 +2387,6 @@
         authorName: iden.name,
         isAnon: iden.isAnon,
       });
-    };
-
-    window.addEventListener('storage', (e) => {
-      if (e.key === LS_USER_KEY) refreshSignedInIdentityAndAnnounce();
-    });
-    setInterval(refreshSignedInIdentityAndAnnounce, 5000);
-    refreshSignedInIdentityAndAnnounce();
-
-    handleLogin = function () {
-      const raw = String(mmAuthUsernameInput?.value || '').trim().replace(/[^a-zA-Z0-9._-]/g, '');
-      if (!raw) {
-        if (mmStatusEl) mmStatusEl.textContent = 'Enter a username to log in.';
-        mmAuthUsernameInput?.focus();
-        return;
-      }
-      try {
-        localStorage.setItem(LS_USER_KEY, raw);
-      } catch (_e) {}
-      if (mmAuthUsernameInput) mmAuthUsernameInput.value = '';
-      if (mmStatusEl) mmStatusEl.textContent = `Logged in as ${raw}.`;
-      syncAuthUi();
-      if (typeof refreshSignedInIdentityAndAnnounce === 'function') {
-        refreshSignedInIdentityAndAnnounce();
-      } else if (typeof publishPresenceAnnounce === 'function') {
-        publishPresenceAnnounce();
-      }
     };
 
   </script>
