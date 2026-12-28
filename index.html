@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Whiteboard (No Canvas)</title>
+  <title>WhiteboardCat</title>
   <style>
     #main-menu{position:fixed;inset:0;background:#ffffff;color:#1e40af;display:flex;flex-direction:column;z-index:40;overflow-y:auto}
     #main-menu.is-hidden{display:none}
@@ -202,6 +202,11 @@
     .gh-btn.secondary{background:#ffffff;color:#1e40af;border-color:#93c5fd}
     .gh-btn.secondary:hover{background:#eff6ff}
     #gh-status{font-size:12px;min-height:18px;color:#1e3a8a;word-break:break-word}
+    .user-name-label{cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+    .user-name-label:hover{color:#1d4ed8}
+    #app.is-dark .user-name-label:hover{color:#93c5fd}
+    #user-action-callout{position:fixed;display:none;pointer-events:none;z-index:36;padding:5px 10px;border-radius:4px;background:#1e3a8a;color:#ffffff;font-size:12.5px;font-weight:600;box-shadow:0 4px 12px rgba(15,23,42,.25);transform:translate(-50%,-100%);white-space:nowrap}
+    #user-action-callout.is-open{display:block}
   </style>
 </head>
 <body>
@@ -392,7 +397,7 @@
       <div id="gh-status" role="status" aria-live="polite"></div>
     </div>
   </div>
-
+  <div id="user-action-callout" role="status" aria-live="polite"></div>
   <script>
     const MINOR_UNIT=24,SCREEN_HANDLE_PX=8,SVG_NS='http://www.w3.org/2000/svg';
     const EXTRA_PENCILS=[['White','#f8fafc'],['Sapphire','#bae6fd'],['Baby Blue','#bfdbfe'],['Wisteria','#e9d5ff'],['Baby Pink','#fbcfe8'],['Fawn','#fed7aa'],['Skin 1','#ffedd5'],['Sand','#fde68a'],['Sorbet','#fef9c3'],['Pistachio','#dcfce7'],['Eggshell','#d1fae5'],['Cloud','#e5e7eb'],['Sky','#7dd3fc'],['Periwinkle','#93c5fd'],['Lavender','#c4b5fd'],['Candy','#f9a8d4'],['Salmon','#fda4af'],['Skin 2','#fed7aa'],['Peach','#fdba74'],['Butter','#fef08a'],['Spring','#bef264'],['Teal','#5eead4'],['Silver','#cbd5e1'],['Azure','#38bdf8'],['Peacock','#60a5fa'],['Violet','#a78bfa'],['Flamingo','#f472b6'],['Rose','#fb7185'],['Skin 3','#f5cba7'],['Apricot','#fb923c'],['Lemon','#fde047'],['Lime','#a3e635'],['Emerald','#2dd4bf'],['Ash','#9ca3af'],['Turquoise','#06b6d4'],['Prussian','#1d4ed8'],['Grape','#8b5cf6'],['Hot Pink','#ec4899'],['Crimson','#ef4444'],['Skin 4','#e0ac69'],['Orange','#f97316'],['Banana','#facc15'],['Meadow','#84cc16'],['Leaf','#10b981'],['Charcoal','#4b5563'],['Steel','#0284c7'],['Ocean','#1e40af'],['Plum','#6d28d9'],['Cherry','#db2777'],['Mahogany','#b91c1c'],['Skin 5','#c68642'],['Bronze','#d97706'],['Mustard','#eab308'],['Pine','#65a30d'],['Jade','#059669'],['Black','#111827'],['Slate','#0369a1'],['Midnight','#1e3a8a'],['Aubergine','#4c1d95'],['Sangria','#9d174d'],['Merlot','#7f1d1d'],['Skin 6','#8d5524'],['Walnut','#92400e'],['Brass','#ca8a04'],['Pickle','#4d7c0f'],['Jungle','#047857']];
@@ -2148,6 +2153,152 @@
       publishRoomSyncMessage({type:'user-leave',peerId:me.peerId,name:me.name,isLoggedIn:me.isLoggedIn,active:false});
     });
     announceLocalUserPresence();
+
+    const userActionCalloutEl=document.getElementById('user-action-callout');
+    const userLatestActionMap=new Map();
+    let activeCalloutTargetEl=null,activeCalloutLabel='',calloutHideTimer=null;
+
+    function normalizeUserKey(name){return String(name||'').trim().toLowerCase();}
+    function getUsersButtonLabelEl(){return optionsSubmenu?.querySelector('.opt-btn[data-opt="users"] span')||null;}
+    function getUniqueRoomUsers(){
+      ensureLocalRoomUser();
+      const uniqueByName=new Map();
+      roomUsersMap.forEach((u)=>{
+        if(!u||!u.name)return;
+        const key=normalizeUserKey(u.name);
+        if(!key)return;
+        const existing=uniqueByName.get(key);
+        if(!existing){
+          uniqueByName.set(key,{...u,name:u.name.trim()});
+        }else{
+          existing.active=existing.active||u.active!==false;
+          existing.isYou=existing.isYou||Boolean(u.isYou);
+          existing.lastSeen=Math.max(existing.lastSeen||0,u.lastSeen||0);
+        }
+      });
+      return Array.from(uniqueByName.values());
+    }
+    function syncUsersButtonCount(){
+      const lbl=getUsersButtonLabelEl();
+      if(lbl)lbl.textContent=`Users (${getUniqueRoomUsers().length})`;
+    }
+
+    function describeElementAction(el){
+      if(!el)return 'the action above';
+      if(isImageItemElement(el))return 'the image above';
+      if(isTextItemElement(el))return 'the text above';
+      const tag=String(el.tagName||'').toLowerCase();
+      if(tag==='circle')return 'the circle above';
+      if(tag==='ellipse')return 'the ellipse above';
+      if(tag==='rect')return 'the rectangle above';
+      if(tag==='polygon')return 'the shape above';
+      if(tag==='line')return 'the line above';
+      return 'the drawing above';
+    }
+    function findElementBySyncId(syncId){
+      if(!syncId)return null;
+      const esc=CSS.escape(syncId);
+      return viewportGroup.querySelector(`[data-sync-id="${esc}"]`)||itemsLayer.querySelector(`[data-sync-id="${esc}"]`)||textLayer.querySelector(`[data-sync-id="${esc}"]`)||null;
+    }
+    function recordUserActionForElement(el,authorName){
+      if(!el||!authorName)return;
+      const key=normalizeUserKey(authorName);
+      if(!key)return;
+      const syncId=ensureElementSyncId(el);
+      userLatestActionMap.set(key,{el,syncId,label:describeElementAction(el),updatedAt:Date.now()});
+    }
+    function positionActionCallout(){
+      if(!userActionCalloutEl||!activeCalloutTargetEl||!activeCalloutTargetEl.isConnected){
+        userActionCalloutEl?.classList.remove('is-open');
+        return;
+      }
+      const b=getWorldBoundsForElement(activeCalloutTargetEl);
+      if(!b){userActionCalloutEl.classList.remove('is-open');return;}
+      const boardRect=board.getBoundingClientRect();
+      const screenX=boardRect.left+tx+(b.x+b.width/2)*scale;
+      const screenY=boardRect.top+ty+b.y*scale-8;
+      userActionCalloutEl.textContent=activeCalloutLabel;
+      userActionCalloutEl.style.left=`${screenX}px`;
+      userActionCalloutEl.style.top=`${screenY}px`;
+      userActionCalloutEl.classList.add('is-open');
+    }
+    function jumpToUserMostRecentAction(userObj){
+      if(!userObj||!userObj.name)return;
+      const key=normalizeUserKey(userObj.name);
+      let entry=userLatestActionMap.get(key);
+      let targetEl=(entry?.el&&entry.el.isConnected)?entry.el:findElementBySyncId(entry?.syncId);
+      if(!targetEl){
+        const match=getAllSelectableElements().reverse().find((el)=>normalizeUserKey(elementAuthorMap.get(ensureElementSyncId(el))||'')===key);
+        if(match){targetEl=match;entry={el:match,syncId:ensureElementSyncId(match),label:describeElementAction(match)};}
+      }
+      if(!targetEl)return;
+      const bounds=getWorldBoundsForElement(targetEl);
+      if(!bounds)return;
+      const rect=board.getBoundingClientRect();
+      const centerX=bounds.x+bounds.width/2;
+      const centerY=bounds.y+bounds.height/2;
+      tx=rect.width/2-centerX*scale;
+      ty=rect.height/2-centerY*scale;
+      scheduleRender();
+      activeCalloutTargetEl=targetEl;
+      activeCalloutLabel=entry?.label||describeElementAction(targetEl);
+      positionActionCallout();
+      if(calloutHideTimer)clearTimeout(calloutHideTimer);
+      calloutHideTimer=setTimeout(()=>{userActionCalloutEl?.classList.remove('is-open');},4000);
+    }
+
+    const _origGetFilteredRoomUsers=getFilteredRoomUsers;
+    getFilteredRoomUsers=function(){
+      syncUsersButtonCount();
+      const q=String(usersSearchInputEl?.value||'').trim().toLowerCase();
+      return getUniqueRoomUsers().filter((u)=>{
+        if(!q)return true;
+        return u.name.toLowerCase().includes(q)||(u.peerId&&u.peerId.toLowerCase().includes(q));
+      });
+    };
+
+    const _origRenderUsersList=renderUsersList;
+    renderUsersList=function(){
+      syncUsersButtonCount();
+      _origRenderUsersList();
+      const rows=usersListEl?.querySelectorAll('.user-row')||[];
+      const users=getFilteredRoomUsers();
+      rows.forEach((row,idx)=>{
+        const u=users[idx];
+        const nameEl=row.querySelector('.user-name-label');
+        if(u&&nameEl){
+          nameEl.title='Jump to most recent action';
+          nameEl.addEventListener('click',(ev)=>{ev.stopPropagation();jumpToUserMostRecentAction(u);});
+        }
+      });
+    };
+
+    const _origRecordAddAction=recordAdd;
+    recordAdd=function(el){
+      _origRecordAddAction(el);
+      if(el)recordUserActionForElement(el,getLocalDisplayIdentity().name);
+      syncUsersButtonCount();
+    };
+
+    const _origHandleIncomingAction=handleIncomingRoomPacket;
+    handleIncomingRoomPacket=function(msg){
+      _origHandleIncomingAction(msg);
+      if(msg&&typeof msg==='object'&&msg.senderId&&msg.senderId!==WB_SYNC_PEER_ID){
+        const senderName=String(msg.userName||msg.authorName||msg.username||('Anon_'+String(msg.senderId).slice(-4)));
+        const sid=String(msg.syncId||msg.item?.syncId||'');
+        const targetEl=findElementBySyncId(sid);
+        if(targetEl)recordUserActionForElement(targetEl,senderName);
+      }
+      syncUsersButtonCount();
+    };
+
+    const _origApplyCameraCallout=applyCamera;
+    applyCamera=function(){
+      _origApplyCameraCallout();
+      if(userActionCalloutEl?.classList.contains('is-open'))positionActionCallout();
+    };
+
+    syncUsersButtonCount();
 
   </script>
 </body>
