@@ -2389,6 +2389,26 @@
     setInterval(refreshSignedInIdentityAndAnnounce, 5000);
     refreshSignedInIdentityAndAnnounce();
 
+    handleLogin = function () {
+      const raw = String(mmAuthUsernameInput?.value || '').trim().replace(/[^a-zA-Z0-9._-]/g, '');
+      if (!raw) {
+        if (mmStatusEl) mmStatusEl.textContent = 'Enter a username to log in.';
+        mmAuthUsernameInput?.focus();
+        return;
+      }
+      try {
+        localStorage.setItem(LS_USER_KEY, raw);
+      } catch (_e) {}
+      if (mmAuthUsernameInput) mmAuthUsernameInput.value = '';
+      if (mmStatusEl) mmStatusEl.textContent = `Logged in as ${raw}.`;
+      syncAuthUi();
+      if (typeof refreshSignedInIdentityAndAnnounce === 'function') {
+        refreshSignedInIdentityAndAnnounce();
+      } else if (typeof publishPresenceAnnounce === 'function') {
+        publishPresenceAnnounce();
+      }
+    };
+
   </script>
 </body>
 </html>
