@@ -2498,6 +2498,128 @@ const MINOR_UNIT=24,SCREEN_HANDLE_PX=8,SVG_NS='http://www.w3.org/2000/svg';
       setInterval(refreshSignedInIdentityAndAnnounce, 5000);
       refreshSignedInIdentityAndAnnounce();
     }
+
+    const ownElementSyncIds = new Set();
+const seenRemoteEventKeys = new Set();
+
+function setDotOnlineState(dotEl, isOnline) {
+  if (!dotEl) return;
+  if (isOnline) {
+    dotEl.classList.remove('is-idle', 'is-offline');
+    dotEl.classList.add('is-online');
+    dotEl.style.backgroundColor = '#22c55e';
+  } else {
+    dotEl.classList.remove('is-online');
+    dotEl.classList.add('is-idle', 'is-offline');
+    dotEl.style.backgroundColor = '#9ca3af';
+  }
+}
+
+function applyOnlineOfflineDotColors() {
+  if (!usersListEl) return;
+  const rows = usersListEl.querySelectorAll('.user-row');
+  const users = typeof getUniqueRoomUsers === 'function'
+    ? getUniqueRoomUsers()
+    : Array.from(roomUsersMap.values());
+  rows.forEach((row, idx) => {
+    const dot = row.querySelector('.user-status-dot');
+    const u = users[idx];
+    const isOnline = u ? (u.active !== false) : !dot?.classList.contains('is-idle');
+    setDotOnlineState(dot, isOnline);
+  });
+}
+
+function isOwnStrokeOrRepeat(msg) {
+  if (!msg || typeof msg !== 'object') return true;
+  const senderId = String(msg.senderId || '').trim();
+  if (!senderId || senderId === WB_SYNC_PEER_ID) return true;
+
+  const sid = String(msg.syncId || msg.item?.syncId || '').trim();
+  if (sid && ownElementSyncIds.has(sid)) return true;
+
+  const dedupeKey = [
+    senderId,
+    String(msg.type || ''),
+    sid,
+    String(msg.sentAt || '')
+  ].join('|');
+  if (seenRemoteEventKeys.has(dedupeKey)) return true;
+  seenRemoteEventKeys.add(dedupeKey);
+  if (seenRemoteEventKeys.size > 2000) {
+    const firstKey = seenRemoteEventKeys.values().next().value;
+    seenRemoteEventKeys.delete(firstKey);
+  }
+  return false;
+}
+
+function isRealRemoteUserMessage(msg) {
+  if (isOwnStrokeOrRepeat(msg)) return false;
+  const pType = String(msg.type || '');
+  const hasExplicitIdentity = Boolean(
+    String(msg.userName || msg.username || msg.authorName || msg.name || '').trim()
+  );
+  const isPresenceOrDraw = [
+    'user-presence',
+    'stroke-start',
+    'stroke-update',
+    'stroke-end',
+    'item-upsert',
+    'batch-upsert'
+  ].includes(pType);
+  return isPresenceOrDraw && (hasExplicitIdentity || pType === 'user-presence' || Boolean(msg.syncId || msg.item?.syncId));
+}
+
+const _origRecordAddOwnTrack = recordAdd;
+recordAdd = function (element) {
+  if (element && !wbApplyingRemote && typeof ensureElementSyncId === 'function') {
+    const sid = ensureElementSyncId(element);
+    if (sid) ownElementSyncIds.add(sid);
+  }
+  return _origRecordAddOwnTrack(element);
+};
+
+const _origRenderUsersDots = renderUsersList;
+renderUsersList = function () {
+  _origRenderUsersDots();
+  applyOnlineOfflineDotColors();
+};
+
+const _origHandlePacketStrictUsers = handleIncomingRoomPacket;
+handleIncomingRoomPacket = function (msg) {
+  if (msg && typeof msg === 'object') {
+    const pType = String(msg.type || '');
+    if ((pType === 'user-leave' || pType === 'presence-leave') && msg.senderId && msg.senderId !== WB_SYNC_PEER_ID) {
+      const existing = roomUsersMap.get(msg.senderId);
+      if (existing) {
+        roomUsersMap.set(msg.senderId, { ...existing, active: false, lastSeen: Date.now() });
+        renderUsersList();
+      }
+    }
+    if (isRealRemoteUserMessage(msg)) {
+      const rawName = String(msg.userName || msg.username || msg.authorName || msg.name || '').trim();
+      const isAnon = !rawName || /^anon[._-]/i.test(rawName);
+      const displayName = rawName || ('anon.' + String(msg.senderId).slice(-4));
+      roomUsersMap.set(msg.senderId, {
+        peerId: msg.senderId,
+        name: displayName,
+        isAnon,
+        isLoggedIn: !isAnon,
+        active: pType !== 'user-leave' && pType !== 'presence-leave',
+        isYou: false,
+        lastSeen: Date.now()
+      });
+      if (msg.syncId && typeof elementAuthorsMap !== 'undefined') {
+        elementAuthorsMap.set(String(msg.syncId), displayName);
+      }
+      renderUsersList();
+      if (typeof syncUsersButtonCount === 'function') syncUsersButtonCount();
+    }
+  }
+  _origHandlePacketStrictUsers(msg);
+  applyOnlineOfflineDotColors();
+};
+
+applyOnlineOfflineDotColors();
 </script>
 </body>
 </html>
