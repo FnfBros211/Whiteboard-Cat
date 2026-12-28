@@ -2261,6 +2261,290 @@
     }
 
     scheduleRender();
+  
+    // --- Live Room Sync (WebSocket relay via ?ws=... or localStorage wbcat_ws_url_v1 + BroadcastChannel) ---
+    const WB_SYNC_PEER_ID = 'p_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+    const WB_WS_STORAGE_KEY = 'wbcat_ws_url_v1';
+    let wbSocket = null;
+    let wbSocketUrl = '';
+    let wbJoinedRoom = '';
+    let wbLastStrokeUpdateSentAt = 0;
+    let wbApplyingRemote = false;
+    const wbBroadcastChannel = ('BroadcastChannel' in window) ? new BroadcastChannel('wbcat_live_room_v1') : null;
+
+    function getConfiguredWsUrl() {
+      try {
+        const qp = new URLSearchParams(window.location.search).get('ws');
+        if (qp && qp.trim()) {
+          const clean = qp.trim();
+          localStorage.setItem(WB_WS_STORAGE_KEY, clean);
+          return clean;
+        }
+        return String(localStorage.getItem(WB_WS_STORAGE_KEY) || '').trim();
+      } catch (_e) {
+        return '';
+      }
+    }
+
+    function ensureElementSyncId(el) {
+      if (!el) return '';
+      if (!el.dataset) return '';
+      if (!el.dataset.syncId) {
+        el.dataset.syncId = 'el_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+      }
+      return el.dataset.syncId;
+    }
+
+    function collectElementAttributes(el) {
+      const attrs = {};
+      if (!el || !el.attributes) return attrs;
+      for (const a of el.attributes) {
+        attrs[a.name] = a.value;
+      }
+      return attrs;
+    }
+
+    function publishRoomSyncMessage(payload) {
+      if (wbApplyingRemote) return;
+      const room = normalizeRoomCode(activeRoomCode);
+      if (!room) return;
+      const packet = {
+        ...payload,
+        room,
+        senderId: WB_SYNC_PEER_ID,
+        sentAt: Date.now()
+      };
+      try {
+        wbBroadcastChannel?.postMessage(packet);
+      } catch (_e) {}
+      if (wbSocket && wbSocket.readyState === WebSocket.OPEN) {
+        try {
+          wbSocket.send(JSON.stringify(packet));
+        } catch (_e) {}
+      }
+    }
+
+    function connectWebSocketIfNeeded(room) {
+      const url = getConfiguredWsUrl();
+      if (!url) return;
+      if (wbSocket && wbSocketUrl === url && (wbSocket.readyState === WebSocket.OPEN || wbSocket.readyState === WebSocket.CONNECTING)) {
+        if (wbSocket.readyState === WebSocket.OPEN && room) {
+          wbSocket.send(JSON.stringify({ type: 'join-room', room, senderId: WB_SYNC_PEER_ID }));
+        }
+        return;
+      }
+      if (wbSocket) {
+        try { wbSocket.close(); } catch (_e) {}
+        wbSocket = null;
+      }
+      wbSocketUrl = url;
+      try {
+        const ws = new WebSocket(url);
+        wbSocket = ws;
+        ws.addEventListener('open', () => {
+          const activeR = normalizeRoomCode(activeRoomCode) || room;
+          if (activeR) {
+            ws.send(JSON.stringify({ type: 'join-room', room: activeR, senderId: WB_SYNC_PEER_ID }));
+            ws.send(JSON.stringify({ type: 'sync-request', room: activeR, senderId: WB_SYNC_PEER_ID }));
+          }
+        });
+        ws.addEventListener('message', (ev) => {
+          try {
+            const msg = JSON.parse(String(ev.data || ''));
+            handleIncomingRoomPacket(msg);
+          } catch (_e) {}
+        });
+        ws.addEventListener('close', () => {
+          if (wbSocket === ws) wbSocket = null;
+        });
+      } catch (_e) {}
+    }
+
+    function joinLiveRoom(roomCode) {
+      const clean = normalizeRoomCode(roomCode);
+      if (!clean) return;
+      wbJoinedRoom = clean;
+      connectWebSocketIfNeeded(clean);
+      publishRoomSyncMessage({ type: 'sync-request' });
+    }
+
+    function applyRemoteBoardSnapshot(snap) {
+      if (!snap || typeof snap !== 'object') return;
+      wbApplyingRemote = true;
+      try {
+        if (Array.isArray(snap.shapes)) {
+          snap.shapes.forEach((s) => {
+            if (!s || !s.tag || !s.attrs) return;
+            const syncId = s.attrs['data-sync-id'] || ('el_' + Math.random().toString(36).slice(2, 9));
+            let el = viewportGroup.querySelector(`[data-sync-id="${CSS.escape(syncId)}"]`);
+            if (!el) {
+              el = document.createElementNS(SVG_NS, s.tag);
+              el.dataset.syncId = syncId;
+              viewportGroup.insertBefore(el, lassoPathEl);
+            }
+            Object.entries(s.attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
+          });
+        }
+        scheduleRender();
+        schedulePersistBoard();
+      } finally {
+        wbApplyingRemote = false;
+      }
+    }
+
+    function handleIncomingRoomPacket(msg) {
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.senderId && msg.senderId === WB_SYNC_PEER_ID) return;
+      const currentRoom = normalizeRoomCode(activeRoomCode);
+      if (!currentRoom || msg.room !== currentRoom) return;
+
+      wbApplyingRemote = true;
+      try {
+        if (msg.type === 'stroke-start' || msg.type === 'stroke-update' || msg.type === 'stroke-end') {
+          const syncId = String(msg.syncId || '');
+          if (!syncId) return;
+          let el = viewportGroup.querySelector(`[data-sync-id="${CSS.escape(syncId)}"]`);
+          if (!el && msg.tag) {
+            el = document.createElementNS(SVG_NS, msg.tag);
+            el.dataset.syncId = syncId;
+            viewportGroup.insertBefore(el, lassoPathEl);
+          }
+          if (el && msg.attrs && typeof msg.attrs === 'object') {
+            for (const [k, v] of Object.entries(msg.attrs)) {
+              el.setAttribute(k, String(v));
+            }
+            scheduleRender();
+            if (msg.type === 'stroke-end') {
+              schedulePersistBoard();
+            }
+          }
+        } else if (msg.type === 'shape-remove') {
+          const syncId = String(msg.syncId || '');
+          if (!syncId) return;
+          const el = viewportGroup.querySelector(`[data-sync-id="${CSS.escape(syncId)}"]`);
+          if (el && el.parentNode) {
+            selectedElements.delete(el);
+            el.parentNode.removeChild(el);
+            updateSelectionVisuals();
+            scheduleRender();
+            schedulePersistBoard();
+          }
+        } else if (msg.type === 'sync-request') {
+          const hasShapes = getAllDrawableElements().length > 0;
+          if (hasShapes) {
+            publishRoomSyncMessage({
+              type: 'sync-state',
+              targetSenderId: msg.senderId || '',
+              state: serializeBoardState(currentRoom)
+            });
+          }
+        } else if (msg.type === 'sync-state') {
+          if (msg.targetSenderId && msg.targetSenderId !== WB_SYNC_PEER_ID) return;
+          if (msg.state) {
+            applyRemoteBoardSnapshot(msg.state);
+          }
+        }
+      } finally {
+        wbApplyingRemote = false;
+      }
+    }
+
+    wbBroadcastChannel?.addEventListener('message', (ev) => {
+      handleIncomingRoomPacket(ev.data);
+    });
+
+    // Hook pointerdown / pointermove / pointerup for live stroke streaming
+    board.addEventListener('pointerdown', () => {
+      if (activeTool !== 'draw' || !activeDrawing || !activeDrawing.element) return;
+      const syncId = ensureElementSyncId(activeDrawing.element);
+      wbLastStrokeUpdateSentAt = performance.now();
+      publishRoomSyncMessage({
+        type: 'stroke-start',
+        syncId,
+        tag: activeDrawing.element.tagName,
+        attrs: collectElementAttributes(activeDrawing.element)
+      });
+    }, true);
+
+    board.addEventListener('pointermove', () => {
+      if (activeTool !== 'draw' || !activeDrawing || !activeDrawing.element) return;
+      const now = performance.now();
+      if (now - wbLastStrokeUpdateSentAt < 40) return;
+      wbLastStrokeUpdateSentAt = now;
+      const syncId = ensureElementSyncId(activeDrawing.element);
+      publishRoomSyncMessage({
+        type: 'stroke-update',
+        syncId,
+        tag: activeDrawing.element.tagName,
+        attrs: collectElementAttributes(activeDrawing.element)
+      });
+    }, true);
+
+    board.addEventListener('pointerup', () => {
+      if (!activeDrawing || !activeDrawing.element) return;
+      const syncId = ensureElementSyncId(activeDrawing.element);
+      publishRoomSyncMessage({
+        type: 'stroke-end',
+        syncId,
+        tag: activeDrawing.element.tagName,
+        attrs: collectElementAttributes(activeDrawing.element)
+      });
+    }, true);
+
+    // Hook removals (erase / delete / undo) so remote peers stay in sync
+    const _origRecordRemoveForLiveSync = recordRemove;
+    recordRemove = function(element) {
+      const syncId = element?.dataset?.syncId || '';
+      _origRecordRemoveForLiveSync(element);
+      if (syncId) {
+        publishRoomSyncMessage({ type: 'shape-remove', syncId });
+      }
+    };
+
+    const _origUndoClick = undoBtn.onclick;
+    undoBtn.addEventListener('click', () => {
+      const lastUndone = redoHistory[redoHistory.length - 1];
+      if (lastUndone && lastUndone.type === 'add' && lastUndone.element?.dataset?.syncId) {
+        publishRoomSyncMessage({ type: 'shape-remove', syncId: lastUndone.element.dataset.syncId });
+      } else if (lastUndone && lastUndone.type === 'remove' && lastUndone.element) {
+        const syncId = ensureElementSyncId(lastUndone.element);
+        publishRoomSyncMessage({
+          type: 'stroke-end',
+          syncId,
+          tag: lastUndone.element.tagName,
+          attrs: collectElementAttributes(lastUndone.element)
+        });
+      }
+    }, true);
+
+    const _origRedoClick = redoBtn.onclick;
+    redoBtn.addEventListener('click', () => {
+      const lastRedone = strokeHistory[strokeHistory.length - 1];
+      if (lastRedone && lastRedone.type === 'add' && lastRedone.element) {
+        const syncId = ensureElementSyncId(lastRedone.element);
+        publishRoomSyncMessage({
+          type: 'stroke-end',
+          syncId,
+          tag: lastRedone.element.tagName,
+          attrs: collectElementAttributes(lastRedone.element)
+        });
+      } else if (lastRedone && lastRedone.type === 'remove' && lastRedone.element?.dataset?.syncId) {
+        publishRoomSyncMessage({ type: 'shape-remove', syncId: lastRedone.element.dataset.syncId });
+      }
+    }, true);
+
+    // Hook enterBoard so joining a room immediately connects & requests sync
+    const _origEnterBoardForLiveSync = enterBoard;
+    enterBoard = async function(code) {
+      await _origEnterBoardForLiveSync(code);
+      const clean = normalizeRoomCode(activeRoomCode || code);
+      if (clean && clean !== wbJoinedRoom) {
+        joinLiveRoom(clean);
+      } else if (clean) {
+        publishRoomSyncMessage({ type: 'sync-request' });
+      }
+    };
+
   </script>
 </body>
 </html>
