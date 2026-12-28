@@ -112,9 +112,30 @@ function sendCachedRoomSnapshot(ws, roomId, targetSenderId) {
   }
 }
 
+const roomCleanupTimers = new Map();
+function cancelRoomCacheCleanup(roomId) {
+  const t = roomCleanupTimers.get(roomId);
+  if (t) {
+    clearTimeout(t);
+    roomCleanupTimers.delete(roomId);
+  }
+}
+function scheduleRoomCacheCleanup(roomId, delayMs = 30 * 60 * 1000) {
+  cancelRoomCacheCleanup(roomId);
+  const timer = setTimeout(() => {
+    roomCleanupTimers.delete(roomId);
+    if (!rooms.has(roomId) || rooms.get(roomId).size === 0) {
+      roomStates.delete(roomId);
+    }
+  }, delayMs);
+  if (typeof timer.unref === 'function') timer.unref();
+  roomCleanupTimers.set(roomId, timer);
+}
+
 function joinRoom(ws, roomId) {
   const clean = String(roomId || '').trim().replace(/[^a-zA-Z0-9-]/g, '');
   if (!clean) return;
+  cancelRoomCacheCleanup(clean);
   if (ws.joinedRoom && ws.joinedRoom !== clean) {
     leaveRoom(ws);
   }
@@ -133,6 +154,7 @@ function leaveRoom(ws) {
     set.delete(ws);
     if (set.size === 0) {
       rooms.delete(prev);
+      scheduleRoomCacheCleanup(prev);
     }
   }
   ws.joinedRoom = '';
