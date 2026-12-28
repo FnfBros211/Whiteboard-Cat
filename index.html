@@ -1210,19 +1210,29 @@
     renderSavedWhiteboardsList();
 
     // --- Live Room Sync (WebSocket relay via ?ws=... or localStorage wbcat_ws_url_v1 + BroadcastChannel) ---
-    const WB_SYNC_PEER_ID='p_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8),WB_WS_STORAGE_KEY='wbcat_ws_url_v1';
-    let wbSocket=null,wbSocketUrl='',wbJoinedRoom='',wbLastStrokeUpdateSentAt=0,wbApplyingRemote=false;
+    const WB_SYNC_PEER_ID='p_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8),WB_WS_STORAGE_KEY='wbcat_ws_url_v1',WB_DEFAULT_WS_URL='wss://whiteboard-cat.onrender.com';
+    let wbSocket=null,wbSocketUrl='',wbJoinedRoom='',wbLastStrokeUpdateSentAt=0,wbApplyingRemote=false,wbReconnectTimer=null;
+    const wbPendingPackets=[];
     const wbBroadcastChannel=('BroadcastChannel' in window)?new BroadcastChannel('wbcat_live_room_v1'):null;
 
+    function normalizeWsEndpoint(raw){
+      let u=String(raw||'').trim();
+      if(!u)return '';
+      if(u.startsWith('https://'))u='wss://'+u.slice(8);
+      else if(u.startsWith('http://'))u='ws://'+u.slice(7);
+      return u;
+    }
     function getConfiguredWsUrl(){
       try{
-        const qp=new URLSearchParams(window.location.search).get('ws');
-        if(qp&&qp.trim()){const clean=qp.trim();localStorage.setItem(WB_WS_STORAGE_KEY,clean);return clean;}
-        return String(localStorage.getItem(WB_WS_STORAGE_KEY)||'').trim();
-      }catch(_e){return '';}
+        const qp=normalizeWsEndpoint(new URLSearchParams(window.location.search).get('ws'));
+        if(qp){localStorage.setItem(WB_WS_STORAGE_KEY,qp);return qp;}
+        const stored=normalizeWsEndpoint(localStorage.getItem(WB_WS_STORAGE_KEY));
+        return stored||WB_DEFAULT_WS_URL;
+      }catch(_e){return WB_DEFAULT_WS_URL;}
     }
     function ensureElementSyncId(el){
-      if(!el||!el.dataset)return '';
+      if(!el)return '';
+      if(!el.dataset)return '';
       if(!el.dataset.syncId)el.dataset.syncId='el_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8);
       return el.dataset.syncId;
     }
@@ -1231,32 +1241,107 @@
       for(const a of el.attributes)attrs[a.name]=a.value;
       return attrs;
     }
+    function serializeHtmlItemForSync(el){
+      if(!el)return null;
+      const syncId=ensureElementSyncId(el);
+      if(isImageItemElement(el)){
+        return{kind:'image',syncId,src:el.src||'',alt:el.alt||'',worldX:el.dataset.worldX||el.style.left||'0',worldY:el.dataset.worldY||el.style.top||'0',baseWidth:el.dataset.baseWidth||'',baseHeight:el.dataset.baseHeight||'',scaleFactor:el.dataset.scaleFactor||'1',rotDeg:el.dataset.rotDeg||'0',flippedX:el.dataset.flippedX||'0',styleWidth:el.style.width||'',styleHeight:el.style.height||'',styleMaxWidth:el.style.maxWidth||'',styleMaxHeight:el.style.maxHeight||'',styleTransform:el.style.transform||''};
+      }
+      if(isTextItemElement(el)){
+        return{kind:'text',syncId,text:el.textContent||'',worldX:el.dataset.worldX||el.style.left||'0',worldY:el.dataset.worldY||el.style.top||'0',baseWidth:el.dataset.baseWidth||'',baseHeight:el.dataset.baseHeight||'',scaleFactor:el.dataset.scaleFactor||'1',rotDeg:el.dataset.rotDeg||'0',flippedX:el.dataset.flippedX||'0',fontFamily:el.style.fontFamily||'',color:el.style.color||'',opacity:el.style.opacity||'',styleWidth:el.style.width||'',styleHeight:el.style.height||'',styleTransform:el.style.transform||''};
+      }
+      return null;
+    }
+    function applyHtmlItemSync(item){
+      if(!item||!item.syncId)return;
+      if(item.kind==='image'){
+        let img=itemsLayer.querySelector(`[data-sync-id="${CSS.escape(item.syncId)}"]`);
+        if(!img){img=document.createElement('img');img.className='board-image-item';img.draggable=false;img.dataset.syncId=item.syncId;itemsLayer.appendChild(img);}
+        if(item.src)img.src=item.src;img.alt=item.alt||'';
+        setHtmlItemWorldPosition(img,parseFloat(item.worldX)||0,parseFloat(item.worldY)||0);
+        if(item.baseWidth)img.dataset.baseWidth=item.baseWidth;if(item.baseHeight)img.dataset.baseHeight=item.baseHeight;
+        if(item.scaleFactor)img.dataset.scaleFactor=item.scaleFactor;if(item.rotDeg)img.dataset.rotDeg=item.rotDeg;
+        if(item.flippedX)img.dataset.flippedX=item.flippedX;
+        if(item.styleWidth)img.style.width=item.styleWidth;if(item.styleHeight)img.style.height=item.styleHeight;
+        if(item.styleMaxWidth)img.style.maxWidth=item.styleMaxWidth;if(item.styleMaxHeight)img.style.maxHeight=item.styleMaxHeight;
+        if(item.styleTransform!==undefined)img.style.transform=item.styleTransform;
+      }else if(item.kind==='text'){
+        let txt=textLayer.querySelector(`[data-sync-id="${CSS.escape(item.syncId)}"]`);
+        if(!txt){txt=document.createElement('div');txt.className='board-text-item';txt.contentEditable='false';txt.dataset.syncId=item.syncId;textLayer.appendChild(txt);}
+        txt.textContent=item.text||'';
+        setHtmlItemWorldPosition(txt,parseFloat(item.worldX)||0,parseFloat(item.worldY)||0);
+        if(item.baseWidth)txt.dataset.baseWidth=item.baseWidth;if(item.baseHeight)txt.dataset.baseHeight=item.baseHeight;
+        if(item.scaleFactor)txt.dataset.scaleFactor=item.scaleFactor;if(item.rotDeg)txt.dataset.rotDeg=item.rotDeg;
+        if(item.flippedX)txt.dataset.flippedX=item.flippedX;
+        if(item.fontFamily)txt.style.fontFamily=item.fontFamily;if(item.color)txt.style.color=item.color;
+        if(item.opacity)txt.style.opacity=item.opacity;
+        if(item.styleWidth)txt.style.width=item.styleWidth;if(item.styleHeight)txt.style.height=item.styleHeight;
+        if(item.styleTransform!==undefined)txt.style.transform=item.styleTransform;
+      }
+    }
+    function flushPendingPackets(){
+      if(!wbSocket||wbSocket.readyState!==WebSocket.OPEN)return;
+      while(wbPendingPackets.length>0){
+        const raw=wbPendingPackets.shift();
+        try{wbSocket.send(raw);}catch(_e){}
+      }
+    }
     function publishRoomSyncMessage(payload){
       if(wbApplyingRemote)return;
       const room=normalizeRoomCode(activeRoomCode);if(!room)return;
       const packet={...payload,room,senderId:WB_SYNC_PEER_ID,sentAt:Date.now()};
       try{wbBroadcastChannel?.postMessage(packet);}catch(_e){}
-      if(wbSocket&&wbSocket.readyState===WebSocket.OPEN){try{wbSocket.send(JSON.stringify(packet));}catch(_e){}}
+      const encoded=JSON.stringify(packet);
+      if(wbSocket&&wbSocket.readyState===WebSocket.OPEN){
+        try{wbSocket.send(encoded);}catch(_e){wbPendingPackets.push(encoded);}
+      }else{
+        wbPendingPackets.push(encoded);
+        if(wbPendingPackets.length>250)wbPendingPackets.shift();
+        if(!wbSocket||wbSocket.readyState===WebSocket.CLOSED||wbSocket.readyState===WebSocket.CLOSING)connectWebSocketIfNeeded(room);
+      }
+    }
+    function scheduleWsReconnect(room){
+      if(wbReconnectTimer)return;
+      wbReconnectTimer=setTimeout(()=>{
+        wbReconnectTimer=null;
+        const r=normalizeRoomCode(activeRoomCode)||room;
+        if(r)connectWebSocketIfNeeded(r);
+      },2000);
     }
     function connectWebSocketIfNeeded(room){
       const url=getConfiguredWsUrl();if(!url)return;
+      const cleanRoom=normalizeRoomCode(room||activeRoomCode);
       if(wbSocket&&wbSocketUrl===url&&(wbSocket.readyState===WebSocket.OPEN||wbSocket.readyState===WebSocket.CONNECTING)){
-        if(wbSocket.readyState===WebSocket.OPEN&&room)wbSocket.send(JSON.stringify({type:'join-room',room,senderId:WB_SYNC_PEER_ID}));
+        if(wbSocket.readyState===WebSocket.OPEN&&cleanRoom){
+          try{wbSocket.send(JSON.stringify({type:'join-room',room:cleanRoom,senderId:WB_SYNC_PEER_ID}));}catch(_e){}
+          flushPendingPackets();
+        }
         return;
       }
-      if(wbSocket){try{wbSocket.close();}catch(_e){}wbSocket=null;}
+      if(wbSocket){try{wbSocket.onclose=null;wbSocket.close();}catch(_e){}wbSocket=null;}
       wbSocketUrl=url;
       try{
         const ws=new WebSocket(url);wbSocket=ws;
         ws.addEventListener('open',()=>{
-          const activeR=normalizeRoomCode(activeRoomCode)||room;
-          if(activeR){ws.send(JSON.stringify({type:'join-room',room:activeR,senderId:WB_SYNC_PEER_ID}));ws.send(JSON.stringify({type:'sync-request',room:activeR,senderId:WB_SYNC_PEER_ID}));}
+          const activeR=normalizeRoomCode(activeRoomCode)||cleanRoom;
+          if(activeR){
+            wbJoinedRoom=activeR;
+            try{ws.send(JSON.stringify({type:'join-room',room:activeR,senderId:WB_SYNC_PEER_ID}));}catch(_e){}
+            flushPendingPackets();
+            try{ws.send(JSON.stringify({type:'sync-request',room:activeR,senderId:WB_SYNC_PEER_ID}));}catch(_e){}
+          }
         });
         ws.addEventListener('message',(ev)=>{try{handleIncomingRoomPacket(JSON.parse(String(ev.data||'')));}catch(_e){}});
-        ws.addEventListener('close',()=>{if(wbSocket===ws)wbSocket=null;});
-      }catch(_e){}
+        ws.addEventListener('close',()=>{if(wbSocket===ws){wbSocket=null;scheduleWsReconnect(activeRoomCode||cleanRoom);}});
+        ws.addEventListener('error',()=>{scheduleWsReconnect(activeRoomCode||cleanRoom);});
+      }catch(_e){scheduleWsReconnect(activeRoomCode||cleanRoom);}
     }
-    function joinLiveRoom(roomCode){const clean=normalizeRoomCode(roomCode);if(!clean)return;wbJoinedRoom=clean;connectWebSocketIfNeeded(clean);publishRoomSyncMessage({type:'sync-request'});}
+    function joinLiveRoom(roomCode){
+      const clean=normalizeRoomCode(roomCode);if(!clean)return;
+      wbJoinedRoom=clean;
+      connectWebSocketIfNeeded(clean);
+      publishRoomSyncMessage({type:'sync-request'});
+    }
 
     function applyRemoteBoardSnapshot(snap){
       if(!snap||typeof snap!=='object')return;
@@ -1269,6 +1354,7 @@
           if(!el){el=document.createElementNS(SVG_NS,s.tag);el.dataset.syncId=syncId;viewportGroup.insertBefore(el,lassoPathEl);}
           Object.entries(s.attrs).forEach(([k,v])=>el.setAttribute(k,String(v)));
         });
+        if(Array.isArray(snap.items))snap.items.forEach((it)=>applyHtmlItemSync(it));
         scheduleRender();schedulePersistBoard();
       }finally{wbApplyingRemote=false;}
     }
@@ -1277,7 +1363,7 @@
       if(!msg||typeof msg!=='object')return;
       if(msg.senderId&&msg.senderId===WB_SYNC_PEER_ID)return;
       const currentRoom=normalizeRoomCode(activeRoomCode);
-      if(!currentRoom||msg.room!==currentRoom)return;
+      if(!currentRoom||normalizeRoomCode(msg.room)!==currentRoom)return;
       wbApplyingRemote=true;
       try{
         if(msg.type==='stroke-start'||msg.type==='stroke-update'||msg.type==='stroke-end'){
@@ -1289,12 +1375,23 @@
             scheduleRender();
             if(msg.type==='stroke-end')schedulePersistBoard();
           }
+        }else if(msg.type==='item-upsert'){
+          if(msg.item)applyHtmlItemSync(msg.item);
+          scheduleRender();schedulePersistBoard();
         }else if(msg.type==='shape-remove'){
           const syncId=String(msg.syncId||'');if(!syncId)return;
-          const el=viewportGroup.querySelector(`[data-sync-id="${CSS.escape(syncId)}"]`);
+          const el=viewportGroup.querySelector(`[data-sync-id="${CSS.escape(syncId)}"]`)||itemsLayer.querySelector(`[data-sync-id="${CSS.escape(syncId)}"]`)||textLayer.querySelector(`[data-sync-id="${CSS.escape(syncId)}"]`);
           if(el&&el.parentNode){selectedElements.delete(el);el.parentNode.removeChild(el);updateSelectionVisuals();scheduleRender();schedulePersistBoard();}
         }else if(msg.type==='sync-request'){
-          if(getAllDrawableElements().length>0)publishRoomSyncMessage({type:'sync-state',targetSenderId:msg.senderId||'',state:serializeBoardState(currentRoom)});
+          const hasShapes=getAllDrawableElements().length>0,hasItems=itemsLayer.children.length>0||textLayer.children.length>0;
+          if(hasShapes||hasItems){
+            const baseState=serializeBoardState(currentRoom);
+            baseState.items=baseState.items.map((it,idx)=>{
+              const domEl=idx<itemsLayer.children.length?itemsLayer.children[idx]:textLayer.children[idx-itemsLayer.children.length];
+              return{...it,syncId:domEl?.dataset?.syncId||('el_'+idx)};
+            });
+            publishRoomSyncMessage({type:'sync-state',targetSenderId:msg.senderId||'',state:baseState});
+          }
         }else if(msg.type==='sync-state'){
           if(msg.targetSenderId&&msg.targetSenderId!==WB_SYNC_PEER_ID)return;
           if(msg.state)applyRemoteBoardSnapshot(msg.state);
@@ -1304,51 +1401,82 @@
 
     wbBroadcastChannel?.addEventListener('message',(ev)=>handleIncomingRoomPacket(ev.data));
 
-    // Bubble-phase hooks so activeDrawing & finishPointerAction dot replacement run first
+    // Capture-phase pointerdown so activeDrawing is captured before finishPointerAction clears it on pointerup
+    let wbLastCapturedDrawingEl=null;
     board.addEventListener('pointerdown',()=>{
+      wbLastCapturedDrawingEl=null;
       if(activeTool!=='draw'||!activeDrawing||!activeDrawing.element)return;
+      wbLastCapturedDrawingEl=activeDrawing.element;
       const syncId=ensureElementSyncId(activeDrawing.element);
       wbLastStrokeUpdateSentAt=performance.now();
       publishRoomSyncMessage({type:'stroke-start',syncId,tag:activeDrawing.element.tagName,attrs:collectElementAttributes(activeDrawing.element)});
-    });
+    },true);
+
     board.addEventListener('pointermove',()=>{
       if(activeTool!=='draw'||!activeDrawing||!activeDrawing.element)return;
-      const now=performance.now();if(now-wbLastStrokeUpdateSentAt<40)return;
+      wbLastCapturedDrawingEl=activeDrawing.element;
+      const now=performance.now();if(now-wbLastStrokeUpdateSentAt<35)return;
       wbLastStrokeUpdateSentAt=now;
       const syncId=ensureElementSyncId(activeDrawing.element);
       publishRoomSyncMessage({type:'stroke-update',syncId,tag:activeDrawing.element.tagName,attrs:collectElementAttributes(activeDrawing.element)});
-    });
+    },true);
+
     board.addEventListener('pointerup',()=>{
-      if(!activeDrawing||!activeDrawing.element)return;
-      const syncId=ensureElementSyncId(activeDrawing.element);
-      publishRoomSyncMessage({type:'stroke-end',syncId,tag:activeDrawing.element.tagName,attrs:collectElementAttributes(activeDrawing.element)});
-    });
+      const el=activeDrawing?.element||wbLastCapturedDrawingEl;
+      if(!el||!el.isConnected)return;
+      const syncId=ensureElementSyncId(el);
+      publishRoomSyncMessage({type:'stroke-end',syncId,tag:el.tagName,attrs:collectElementAttributes(el)});
+      wbLastCapturedDrawingEl=null;
+    },true);
+
+    const _origRecordAddForLiveSync=recordAdd;
+    recordAdd=function(element){
+      const syncId=ensureElementSyncId(element);
+      _origRecordAddForLiveSync(element);
+      if(wbApplyingRemote||!element)return;
+      if(isBoardItemElement(element)){
+        const item=serializeHtmlItemForSync(element);
+        if(item)publishRoomSyncMessage({type:'item-upsert',item});
+      }else if(isDrawableShapeElement(element)){
+        publishRoomSyncMessage({type:'stroke-end',syncId,tag:element.tagName,attrs:collectElementAttributes(element)});
+      }
+    };
 
     const _origRecordRemoveForLiveSync=recordRemove;
     recordRemove=function(element){
       const syncId=element?.dataset?.syncId||'';
       _origRecordRemoveForLiveSync(element);
-      if(syncId)publishRoomSyncMessage({type:'shape-remove',syncId});
+      if(!wbApplyingRemote&&syncId)publishRoomSyncMessage({type:'shape-remove',syncId});
     };
 
     undoBtn.addEventListener('click',()=>{
       const lastUndone=redoHistory[redoHistory.length-1];
-      if(lastUndone&&lastUndone.type==='add'&&lastUndone.element?.dataset?.syncId)publishRoomSyncMessage({type:'shape-remove',syncId:lastUndone.element.dataset.syncId});
-      else if(lastUndone&&lastUndone.type==='remove'&&lastUndone.element){const syncId=ensureElementSyncId(lastUndone.element);publishRoomSyncMessage({type:'stroke-end',syncId,tag:lastUndone.element.tagName,attrs:collectElementAttributes(lastUndone.element)});}
+      if(!lastUndone||!lastUndone.element)return;
+      if(lastUndone.type==='add'&&lastUndone.element?.dataset?.syncId)publishRoomSyncMessage({type:'shape-remove',syncId:lastUndone.element.dataset.syncId});
+      else if(lastUndone.type==='remove'){
+        if(isBoardItemElement(lastUndone.element)){const item=serializeHtmlItemForSync(lastUndone.element);if(item)publishRoomSyncMessage({type:'item-upsert',item});}
+        else{const syncId=ensureElementSyncId(lastUndone.element);publishRoomSyncMessage({type:'stroke-end',syncId,tag:lastUndone.element.tagName,attrs:collectElementAttributes(lastUndone.element)});}
+      }
     },true);
 
     redoBtn.addEventListener('click',()=>{
       const lastRedone=strokeHistory[strokeHistory.length-1];
-      if(lastRedone&&lastRedone.type==='add'&&lastRedone.element){const syncId=ensureElementSyncId(lastRedone.element);publishRoomSyncMessage({type:'stroke-end',syncId,tag:lastRedone.element.tagName,attrs:collectElementAttributes(lastRedone.element)});}
-      else if(lastRedone&&lastRedone.type==='remove'&&lastRedone.element?.dataset?.syncId)publishRoomSyncMessage({type:'shape-remove',syncId:lastRedone.element.dataset.syncId});
+      if(!lastRedone||!lastRedone.element)return;
+      if(lastRedone.type==='add'){
+        if(isBoardItemElement(lastRedone.element)){const item=serializeHtmlItemForSync(lastRedone.element);if(item)publishRoomSyncMessage({type:'item-upsert',item});}
+        else{const syncId=ensureElementSyncId(lastRedone.element);publishRoomSyncMessage({type:'stroke-end',syncId,tag:lastRedone.element.tagName,attrs:collectElementAttributes(lastRedone.element)});}
+      }else if(lastRedone.type==='remove'&&lastRedone.element?.dataset?.syncId)publishRoomSyncMessage({type:'shape-remove',syncId:lastRedone.element.dataset.syncId});
     },true);
 
     const _origEnterBoardForLiveSync=enterBoard;
     enterBoard=async function(code){
       await _origEnterBoardForLiveSync(code);
       const clean=normalizeRoomCode(activeRoomCode||code);
-      if(clean&&clean!==wbJoinedRoom)joinLiveRoom(clean);
-      else if(clean)publishRoomSyncMessage({type:'sync-request'});
+      if(clean){
+        if(clean!==wbJoinedRoom)joinLiveRoom(clean);
+        else connectWebSocketIfNeeded(clean);
+        publishRoomSyncMessage({type:'sync-request'});
+      }
     };
 
     const initialRoomParam=new URLSearchParams(window.location.search).get('room');
