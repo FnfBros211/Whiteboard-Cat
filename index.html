@@ -2300,6 +2300,95 @@
 
     syncUsersButtonCount();
 
+    function isAnonymousDisplayName(name) {
+      const s = String(name || '').trim();
+      return !s || /^anon[_-]/i.test(s);
+    }
+
+    function refreshSignedInIdentityAndAnnounce() {
+      const signedInUser = typeof getCurrentUser === 'function' ? getCurrentUser() : '';
+      if (signedInUser) {
+        roomUsersMap.set(WB_SYNC_PEER_ID, {
+          peerId: WB_SYNC_PEER_ID,
+          name: signedInUser,
+          isAnon: false,
+          active: true,
+          isYou: true,
+          lastSeen: Date.now(),
+        });
+        if (typeof syncUsersButtonCount === 'function') syncUsersButtonCount();
+        if (usersPanelEl?.classList.contains('is-open')) renderUsersList();
+        publishRoomSyncMessage({
+          type: 'presence-join',
+          peerId: WB_SYNC_PEER_ID,
+          userName: signedInUser,
+          username: signedInUser,
+          isAnon: false,
+          active: true,
+        });
+      }
+    }
+
+    const _origHandleIncomingSignedIn = handleIncomingRoomPacket;
+    handleIncomingRoomPacket = function (msg) {
+      if (msg && typeof msg === 'object' && msg.senderId && msg.senderId !== WB_SYNC_PEER_ID) {
+        const rawName = String(msg.userName || msg.authorName || msg.username || '').trim();
+        const hasRealName = Boolean(rawName) && !isAnonymousDisplayName(rawName);
+        const resolvedName = rawName || ('Anon_' + String(msg.senderId).slice(-4));
+        const prev = roomUsersMap.get(msg.senderId);
+
+        if (hasRealName) {
+          roomUsersMap.set(msg.senderId, {
+            peerId: msg.senderId,
+            name: rawName,
+            isAnon: false,
+            active: msg.type === 'presence-leave' || msg.type === 'user-leave' ? false : true,
+            isYou: false,
+            lastSeen: Date.now(),
+          });
+        } else if (!prev) {
+          roomUsersMap.set(msg.senderId, {
+            peerId: msg.senderId,
+            name: resolvedName,
+            isAnon: true,
+            active: msg.type === 'presence-leave' || msg.type === 'user-leave' ? false : true,
+            isYou: false,
+            lastSeen: Date.now(),
+          });
+        } else if (msg.type === 'presence-leave' || msg.type === 'user-leave') {
+          prev.active = false;
+          prev.lastSeen = Date.now();
+        } else {
+          prev.active = true;
+          prev.lastSeen = Date.now();
+        }
+      }
+      _origHandleIncomingSignedIn(msg);
+      if (typeof syncUsersButtonCount === 'function') syncUsersButtonCount();
+      if (usersPanelEl?.classList.contains('is-open')) renderUsersList();
+    };
+
+    const _origPublishSignedIn = publishRoomSyncMessage;
+    publishRoomSyncMessage = function (payload) {
+      const signedInUser = typeof getCurrentUser === 'function' ? getCurrentUser() : '';
+      const iden = signedInUser
+        ? { name: signedInUser, isAnon: false }
+        : getLocalDisplayIdentity();
+      _origPublishSignedIn({
+        ...payload,
+        userName: iden.name,
+        username: iden.name,
+        authorName: iden.name,
+        isAnon: iden.isAnon,
+      });
+    };
+
+    window.addEventListener('storage', (e) => {
+      if (e.key === LS_USER_KEY) refreshSignedInIdentityAndAnnounce();
+    });
+    setInterval(refreshSignedInIdentityAndAnnounce, 5000);
+    refreshSignedInIdentityAndAnnounce();
+
   </script>
 </body>
 </html>
