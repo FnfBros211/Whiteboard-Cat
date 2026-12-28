@@ -1211,7 +1211,7 @@
 
     // --- Live Room Sync (WebSocket relay via ?ws=... or localStorage wbcat_ws_url_v1 + BroadcastChannel) ---
     const WB_SYNC_PEER_ID='p_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8),WB_WS_STORAGE_KEY='wbcat_ws_url_v1',WB_DEFAULT_WS_URL='wss://whiteboard-cat.onrender.com';
-    let wbSocket=null,wbSocketUrl='',wbJoinedRoom='',wbLastStrokeUpdateSentAt=0,wbApplyingRemote=false,wbReconnectTimer=null;
+    let wbSocket=null,wbSocketUrl='',wbJoinedRoom='',wbLastStrokeUpdateSentAt=0,wbLastSelectSyncSentAt=0,wbApplyingRemote=false,wbReconnectTimer=null,wbSyncRequestInterval=null,wbHasReceivedRemoteSync=false;
     const wbPendingPackets=[];
     const wbBroadcastChannel=('BroadcastChannel' in window)?new BroadcastChannel('wbcat_live_room_v1'):null;
 
@@ -1252,33 +1252,85 @@
       }
       return null;
     }
+    function serializeAnyBoardElementForSync(el){
+      if(!el||!isSelectableElement(el))return null;
+      const syncId=ensureElementSyncId(el);
+      if(isBoardItemElement(el)){
+        return{kind:'item',syncId,item:serializeHtmlItemForSync(el)};
+      }
+      if(isDrawableShapeElement(el)){
+        const attrs=collectElementAttributes(el);
+        attrs['data-sync-id']=syncId;
+        return{kind:'svg',syncId,tag:el.tagName,attrs};
+      }
+      return null;
+    }
     function applyHtmlItemSync(item){
-      if(!item||!item.syncId)return;
+      if(!item||!item.syncId)return null;
       if(item.kind==='image'){
         let img=itemsLayer.querySelector(`[data-sync-id="${CSS.escape(item.syncId)}"]`);
         if(!img){img=document.createElement('img');img.className='board-image-item';img.draggable=false;img.dataset.syncId=item.syncId;itemsLayer.appendChild(img);}
         if(item.src)img.src=item.src;img.alt=item.alt||'';
         setHtmlItemWorldPosition(img,parseFloat(item.worldX)||0,parseFloat(item.worldY)||0);
-        if(item.baseWidth)img.dataset.baseWidth=item.baseWidth;if(item.baseHeight)img.dataset.baseHeight=item.baseHeight;
-        if(item.scaleFactor)img.dataset.scaleFactor=item.scaleFactor;if(item.rotDeg)img.dataset.rotDeg=item.rotDeg;
-        if(item.flippedX)img.dataset.flippedX=item.flippedX;
-        if(item.styleWidth)img.style.width=item.styleWidth;if(item.styleHeight)img.style.height=item.styleHeight;
-        if(item.styleMaxWidth)img.style.maxWidth=item.styleMaxWidth;if(item.styleMaxHeight)img.style.maxHeight=item.styleMaxHeight;
+        if(item.baseWidth!==undefined)img.dataset.baseWidth=item.baseWidth;if(item.baseHeight!==undefined)img.dataset.baseHeight=item.baseHeight;
+        if(item.scaleFactor!==undefined)img.dataset.scaleFactor=item.scaleFactor;if(item.rotDeg!==undefined)img.dataset.rotDeg=item.rotDeg;
+        if(item.flippedX!==undefined)img.dataset.flippedX=item.flippedX;
+        if(item.styleWidth!==undefined)img.style.width=item.styleWidth;if(item.styleHeight!==undefined)img.style.height=item.styleHeight;
+        if(item.styleMaxWidth!==undefined)img.style.maxWidth=item.styleMaxWidth;if(item.styleMaxHeight!==undefined)img.style.maxHeight=item.styleMaxHeight;
         if(item.styleTransform!==undefined)img.style.transform=item.styleTransform;
+        return img;
       }else if(item.kind==='text'){
         let txt=textLayer.querySelector(`[data-sync-id="${CSS.escape(item.syncId)}"]`);
         if(!txt){txt=document.createElement('div');txt.className='board-text-item';txt.contentEditable='false';txt.dataset.syncId=item.syncId;textLayer.appendChild(txt);}
         txt.textContent=item.text||'';
         setHtmlItemWorldPosition(txt,parseFloat(item.worldX)||0,parseFloat(item.worldY)||0);
-        if(item.baseWidth)txt.dataset.baseWidth=item.baseWidth;if(item.baseHeight)txt.dataset.baseHeight=item.baseHeight;
-        if(item.scaleFactor)txt.dataset.scaleFactor=item.scaleFactor;if(item.rotDeg)txt.dataset.rotDeg=item.rotDeg;
-        if(item.flippedX)txt.dataset.flippedX=item.flippedX;
-        if(item.fontFamily)txt.style.fontFamily=item.fontFamily;if(item.color)txt.style.color=item.color;
-        if(item.opacity)txt.style.opacity=item.opacity;
-        if(item.styleWidth)txt.style.width=item.styleWidth;if(item.styleHeight)txt.style.height=item.styleHeight;
+        if(item.baseWidth!==undefined)txt.dataset.baseWidth=item.baseWidth;if(item.baseHeight!==undefined)txt.dataset.baseHeight=item.baseHeight;
+        if(item.scaleFactor!==undefined)txt.dataset.scaleFactor=item.scaleFactor;if(item.rotDeg!==undefined)txt.dataset.rotDeg=item.rotDeg;
+        if(item.flippedX!==undefined)txt.dataset.flippedX=item.flippedX;
+        if(item.fontFamily!==undefined)txt.style.fontFamily=item.fontFamily;if(item.color!==undefined)txt.style.color=item.color;
+        if(item.opacity!==undefined)txt.style.opacity=item.opacity;
+        if(item.styleWidth!==undefined)txt.style.width=item.styleWidth;if(item.styleHeight!==undefined)txt.style.height=item.styleHeight;
         if(item.styleTransform!==undefined)txt.style.transform=item.styleTransform;
+        return txt;
+      }
+      return null;
+    }
+    function applySerializedElementSync(entry){
+      if(!entry||!entry.syncId)return null;
+      if(entry.kind==='item'&&entry.item){
+        return applyHtmlItemSync({...entry.item,syncId:entry.syncId});
+      }
+      if(entry.kind==='svg'&&entry.tag&&entry.attrs){
+        let el=viewportGroup.querySelector(`[data-sync-id="${CSS.escape(entry.syncId)}"]`);
+        if(!el){
+          el=document.createElementNS(SVG_NS,entry.tag);
+          el.dataset.syncId=entry.syncId;
+          viewportGroup.insertBefore(el,lassoPathEl);
+        }
+        for(const[k,v]of Object.entries(entry.attrs)){
+          if(v!==undefined&&v!==null)el.setAttribute(k,String(v));
+        }
+        el.dataset.syncId=entry.syncId;
+        return el;
+      }
+      return null;
+    }
+    function broadcastElementsSync(elements,force=false){
+      if(wbApplyingRemote||!Array.isArray(elements)||elements.length===0)return;
+      const now=performance.now();
+      if(!force&&now-wbLastSelectSyncSentAt<28)return;
+      wbLastSelectSyncSentAt=now;
+      const serialized=elements.map(serializeAnyBoardElementForSync).filter(Boolean);
+      if(serialized.length===0)return;
+      if(serialized.length===1){
+        const one=serialized[0];
+        if(one.kind==='item')publishRoomSyncMessage({type:'item-upsert',item:one.item});
+        else publishRoomSyncMessage({type:'stroke-update',syncId:one.syncId,tag:one.tag,attrs:one.attrs});
+      }else{
+        publishRoomSyncMessage({type:'batch-upsert',elements:serialized});
       }
     }
+
     function flushPendingPackets(){
       if(!wbSocket||wbSocket.readyState!==WebSocket.OPEN)return;
       while(wbPendingPackets.length>0){
@@ -1296,9 +1348,30 @@
         try{wbSocket.send(encoded);}catch(_e){wbPendingPackets.push(encoded);}
       }else{
         wbPendingPackets.push(encoded);
-        if(wbPendingPackets.length>250)wbPendingPackets.shift();
+        if(wbPendingPackets.length>400)wbPendingPackets.shift();
         if(!wbSocket||wbSocket.readyState===WebSocket.CLOSED||wbSocket.readyState===WebSocket.CLOSING)connectWebSocketIfNeeded(room);
       }
+    }
+    function sendRoomJoinAndSyncRequest(room){
+      const cleanRoom=normalizeRoomCode(room||activeRoomCode);
+      if(!cleanRoom||!wbSocket||wbSocket.readyState!==WebSocket.OPEN)return;
+      try{wbSocket.send(JSON.stringify({type:'join-room',room:cleanRoom,senderId:WB_SYNC_PEER_ID}));}catch(_e){}
+      try{wbSocket.send(JSON.stringify({type:'sync-request',room:cleanRoom,senderId:WB_SYNC_PEER_ID}));}catch(_e){}
+      flushPendingPackets();
+    }
+    function startPeriodicSyncRetry(room){
+      if(wbSyncRequestInterval)clearInterval(wbSyncRequestInterval);
+      let tries=0;
+      wbSyncRequestInterval=setInterval(()=>{
+        tries+=1;
+        const r=normalizeRoomCode(activeRoomCode)||room;
+        if(!r||wbHasReceivedRemoteSync||tries>8){
+          clearInterval(wbSyncRequestInterval);
+          wbSyncRequestInterval=null;
+          return;
+        }
+        sendRoomJoinAndSyncRequest(r);
+      },1200);
     }
     function scheduleWsReconnect(room){
       if(wbReconnectTimer)return;
@@ -1312,10 +1385,7 @@
       const url=getConfiguredWsUrl();if(!url)return;
       const cleanRoom=normalizeRoomCode(room||activeRoomCode);
       if(wbSocket&&wbSocketUrl===url&&(wbSocket.readyState===WebSocket.OPEN||wbSocket.readyState===WebSocket.CONNECTING)){
-        if(wbSocket.readyState===WebSocket.OPEN&&cleanRoom){
-          try{wbSocket.send(JSON.stringify({type:'join-room',room:cleanRoom,senderId:WB_SYNC_PEER_ID}));}catch(_e){}
-          flushPendingPackets();
-        }
+        if(wbSocket.readyState===WebSocket.OPEN&&cleanRoom)sendRoomJoinAndSyncRequest(cleanRoom);
         return;
       }
       if(wbSocket){try{wbSocket.onclose=null;wbSocket.close();}catch(_e){}wbSocket=null;}
@@ -1326,9 +1396,8 @@
           const activeR=normalizeRoomCode(activeRoomCode)||cleanRoom;
           if(activeR){
             wbJoinedRoom=activeR;
-            try{ws.send(JSON.stringify({type:'join-room',room:activeR,senderId:WB_SYNC_PEER_ID}));}catch(_e){}
-            flushPendingPackets();
-            try{ws.send(JSON.stringify({type:'sync-request',room:activeR,senderId:WB_SYNC_PEER_ID}));}catch(_e){}
+            sendRoomJoinAndSyncRequest(activeR);
+            startPeriodicSyncRetry(activeR);
           }
         });
         ws.addEventListener('message',(ev)=>{try{handleIncomingRoomPacket(JSON.parse(String(ev.data||'')));}catch(_e){}});
@@ -1339,23 +1408,72 @@
     function joinLiveRoom(roomCode){
       const clean=normalizeRoomCode(roomCode);if(!clean)return;
       wbJoinedRoom=clean;
+      wbHasReceivedRemoteSync=false;
       connectWebSocketIfNeeded(clean);
       publishRoomSyncMessage({type:'sync-request'});
+      startPeriodicSyncRetry(clean);
+    }
+
+    function buildFullSyncStatePayload(roomCode){
+      const id=normalizeRoomCode(roomCode)||activeRoomCode||'default-board';
+      const shapes=getAllDrawableElements().map((el,idx)=>{
+        const attrs=collectElementAttributes(el);
+        attrs['data-sync-id']=ensureElementSyncId(el)||('shape_'+idx);
+        return{tag:el.tagName,attrs};
+      });
+      const items=[];
+      Array.from(itemsLayer.children).filter(isImageItemElement).forEach((img,idx)=>{
+        const it=serializeHtmlItemForSync(img);
+        if(it){it.syncId=it.syncId||('img_'+idx);items.push(it);}
+      });
+      Array.from(textLayer.children).filter(isTextItemElement).forEach((txt,idx)=>{
+        const it=serializeHtmlItemForSync(txt);
+        if(it){it.syncId=it.syncId||('txt_'+idx);items.push(it);}
+      });
+      return{version:1,id,shapes,items};
     }
 
     function applyRemoteBoardSnapshot(snap){
       if(!snap||typeof snap!=='object')return;
       wbApplyingRemote=true;
+      wbHasReceivedRemoteSync=true;
       try{
-        if(Array.isArray(snap.shapes))snap.shapes.forEach((s)=>{
-          if(!s||!s.tag||!s.attrs)return;
-          const syncId=s.attrs['data-sync-id']||('el_'+Math.random().toString(36).slice(2,9));
-          let el=viewportGroup.querySelector(`[data-sync-id="${CSS.escape(syncId)}"]`);
-          if(!el){el=document.createElementNS(SVG_NS,s.tag);el.dataset.syncId=syncId;viewportGroup.insertBefore(el,lassoPathEl);}
-          Object.entries(s.attrs).forEach(([k,v])=>el.setAttribute(k,String(v)));
+        let addedOrUpdated=0;
+        const rawShapes=Array.isArray(snap.shapes)?snap.shapes:(Array.isArray(snap.strokes)?snap.strokes:[]);
+        rawShapes.forEach((s,idx)=>{
+          if(!s)return;
+          if(s.tag&&s.attrs){
+            const syncId=String(s.attrs['data-sync-id']||s.syncId||s.id||('hist_shape_'+idx));
+            let el=viewportGroup.querySelector(`[data-sync-id="${CSS.escape(syncId)}"]`);
+            if(!el){el=document.createElementNS(SVG_NS,s.tag);el.dataset.syncId=syncId;viewportGroup.insertBefore(el,lassoPathEl);}
+            for(const[k,v]of Object.entries(s.attrs)){if(v!==undefined&&v!==null)el.setAttribute(k,String(v));}
+            el.dataset.syncId=syncId;
+            addedOrUpdated+=1;
+          }else if(s.d||s.path){
+            const syncId=String(s.syncId||s.id||('hist_path_'+idx));
+            let el=viewportGroup.querySelector(`[data-sync-id="${CSS.escape(syncId)}"]`);
+            if(!el){el=document.createElementNS(SVG_NS,'path');el.dataset.syncId=syncId;viewportGroup.insertBefore(el,lassoPathEl);}
+            el.setAttribute('d',String(s.d||s.path));
+            el.setAttribute('fill',s.fill||'none');
+            el.setAttribute('stroke',s.stroke||s.color||'#28609c');
+            el.setAttribute('stroke-width',String(s.strokeWidth||s.width||4));
+            el.setAttribute('stroke-opacity',String(s.opacity??1));
+            el.setAttribute('stroke-linecap','round');
+            el.setAttribute('stroke-linejoin','round');
+            addedOrUpdated+=1;
+          }
         });
-        if(Array.isArray(snap.items))snap.items.forEach((it)=>applyHtmlItemSync(it));
-        scheduleRender();schedulePersistBoard();
+        const rawItems=Array.isArray(snap.items)?snap.items:[];
+        rawItems.forEach((it,idx)=>{
+          if(!it)return;
+          const syncId=String(it.syncId||it.id||('hist_item_'+idx));
+          applyHtmlItemSync({...it,syncId});
+          addedOrUpdated+=1;
+        });
+        if(addedOrUpdated>0){
+          scheduleRender();
+          schedulePersistBoard();
+        }
       }finally{wbApplyingRemote=false;}
     }
 
@@ -1363,38 +1481,50 @@
       if(!msg||typeof msg!=='object')return;
       if(msg.senderId&&msg.senderId===WB_SYNC_PEER_ID)return;
       const currentRoom=normalizeRoomCode(activeRoomCode);
-      if(!currentRoom||normalizeRoomCode(msg.room)!==currentRoom)return;
+      if(msg.room&&currentRoom&&normalizeRoomCode(msg.room)!==currentRoom)return;
       wbApplyingRemote=true;
       try{
-        if(msg.type==='stroke-start'||msg.type==='stroke-update'||msg.type==='stroke-end'){
-          const syncId=String(msg.syncId||'');if(!syncId)return;
+        const pType=String(msg.type||'');
+        if(pType==='stroke-start'||pType==='stroke-update'||pType==='stroke-end'){
+          wbHasReceivedRemoteSync=true;
+          const syncId=String(msg.syncId||msg.id||'');if(!syncId)return;
           let el=viewportGroup.querySelector(`[data-sync-id="${CSS.escape(syncId)}"]`);
           if(!el&&msg.tag){el=document.createElementNS(SVG_NS,msg.tag);el.dataset.syncId=syncId;viewportGroup.insertBefore(el,lassoPathEl);}
           if(el&&msg.attrs&&typeof msg.attrs==='object'){
-            for(const[k,v]of Object.entries(msg.attrs))el.setAttribute(k,String(v));
+            for(const[k,v]of Object.entries(msg.attrs)){if(v!==undefined&&v!==null)el.setAttribute(k,String(v));}
+            el.dataset.syncId=syncId;
+            if(activeTool==='select'&&selectedElements.has(el))updateSelectionVisuals();
             scheduleRender();
-            if(msg.type==='stroke-end')schedulePersistBoard();
+            if(pType==='stroke-end')schedulePersistBoard();
           }
-        }else if(msg.type==='item-upsert'){
-          if(msg.item)applyHtmlItemSync(msg.item);
+        }else if(pType==='item-upsert'){
+          wbHasReceivedRemoteSync=true;
+          if(msg.item){
+            const domEl=applyHtmlItemSync(msg.item);
+            if(domEl&&activeTool==='select'&&selectedElements.has(domEl))updateSelectionVisuals();
+          }
           scheduleRender();schedulePersistBoard();
-        }else if(msg.type==='shape-remove'){
-          const syncId=String(msg.syncId||'');if(!syncId)return;
+        }else if(pType==='batch-upsert'&&Array.isArray(msg.elements)){
+          wbHasReceivedRemoteSync=true;
+          msg.elements.forEach((entry)=>applySerializedElementSync(entry));
+          if(activeTool==='select'&&selectedElements.size>0)updateSelectionVisuals();
+          scheduleRender();schedulePersistBoard();
+        }else if(pType==='shape-remove'||pType==='element-remove'){
+          wbHasReceivedRemoteSync=true;
+          const syncId=String(msg.syncId||msg.id||'');if(!syncId)return;
           const el=viewportGroup.querySelector(`[data-sync-id="${CSS.escape(syncId)}"]`)||itemsLayer.querySelector(`[data-sync-id="${CSS.escape(syncId)}"]`)||textLayer.querySelector(`[data-sync-id="${CSS.escape(syncId)}"]`);
           if(el&&el.parentNode){selectedElements.delete(el);el.parentNode.removeChild(el);updateSelectionVisuals();scheduleRender();schedulePersistBoard();}
-        }else if(msg.type==='sync-request'){
+        }else if(pType==='sync-request'){
           const hasShapes=getAllDrawableElements().length>0,hasItems=itemsLayer.children.length>0||textLayer.children.length>0;
           if(hasShapes||hasItems){
-            const baseState=serializeBoardState(currentRoom);
-            baseState.items=baseState.items.map((it,idx)=>{
-              const domEl=idx<itemsLayer.children.length?itemsLayer.children[idx]:textLayer.children[idx-itemsLayer.children.length];
-              return{...it,syncId:domEl?.dataset?.syncId||('el_'+idx)};
-            });
-            publishRoomSyncMessage({type:'sync-state',targetSenderId:msg.senderId||'',state:baseState});
+            publishRoomSyncMessage({type:'sync-state',targetSenderId:msg.senderId||'',state:buildFullSyncStatePayload(currentRoom||activeRoomCode)});
           }
-        }else if(msg.type==='sync-state'){
+        }else if(pType==='sync-state'||pType==='room-state'||pType==='room-history'||pType==='board-snapshot'||pType==='snapshot'||pType==='init'){
           if(msg.targetSenderId&&msg.targetSenderId!==WB_SYNC_PEER_ID)return;
-          if(msg.state)applyRemoteBoardSnapshot(msg.state);
+          const snap=msg.state||msg.snapshot||msg.board||msg;
+          if(snap)applyRemoteBoardSnapshot(snap);
+        }else if(Array.isArray(msg.history)||Array.isArray(msg.strokes)||Array.isArray(msg.shapes)||Array.isArray(msg.items)){
+          applyRemoteBoardSnapshot({shapes:msg.shapes||msg.strokes||msg.history||[],items:msg.items||[]});
         }
       }finally{wbApplyingRemote=false;}
     }
@@ -1428,6 +1558,44 @@
       publishRoomSyncMessage({type:'stroke-end',syncId,tag:el.tagName,attrs:collectElementAttributes(el)});
       wbLastCapturedDrawingEl=null;
     },true);
+
+    // Sync selection transforms (drag move, handle scale, rotate) during move and on release
+    board.addEventListener('pointermove',()=>{
+      if(activeTool!=='select'||selectedElements.size===0)return;
+      if(activeSelectionDrag||activeHandleScale||activeRotate){
+        broadcastElementsSync(Array.from(selectedElements),false);
+      }
+    },true);
+
+    board.addEventListener('pointerup',()=>{
+      if(activeTool!=='select'||selectedElements.size===0)return;
+      if(activeSelectionDrag||activeHandleScale||activeRotate){
+        broadcastElementsSync(Array.from(selectedElements),true);
+      }
+    },true);
+
+    // Sync selection submenu operations (repaint, layer, copy, flip, delete)
+    selectSubmenu.addEventListener('click',(e)=>{
+      const btn=e.target.closest('.sub-btn[data-action]');
+      if(!btn||wbApplyingRemote)return;
+      const action=btn.dataset.action;
+      if(action==='repaint'||action==='layer'||action==='copy'||action==='flip'){
+        setTimeout(()=>{
+          if(selectedElements.size>0)broadcastElementsSync(Array.from(selectedElements),true);
+        },0);
+      }
+    },true);
+
+    // Sync arrow-key nudges on selected elements
+    document.addEventListener('keydown',(e)=>{
+      if(wbApplyingRemote||activeTool!=='select'||selectedElements.size===0)return;
+      const ae=document.activeElement,tag=ae?ae.tagName:'',isEditing=tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||Boolean(ae?.isContentEditable);
+      if(!isEditing&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){
+        setTimeout(()=>{
+          if(selectedElements.size>0)broadcastElementsSync(Array.from(selectedElements),true);
+        },0);
+      }
+    });
 
     const _origRecordAddForLiveSync=recordAdd;
     recordAdd=function(element){
@@ -1474,10 +1642,19 @@
       const clean=normalizeRoomCode(activeRoomCode||code);
       if(clean){
         if(clean!==wbJoinedRoom)joinLiveRoom(clean);
-        else connectWebSocketIfNeeded(clean);
-        publishRoomSyncMessage({type:'sync-request'});
+        else{
+          connectWebSocketIfNeeded(clean);
+          publishRoomSyncMessage({type:'sync-request'});
+        }
       }
     };
+
+    document.addEventListener('visibilitychange',()=>{
+      if(document.visibilityState==='visible'&&activeRoomCode){
+        connectWebSocketIfNeeded(activeRoomCode);
+        publishRoomSyncMessage({type:'sync-request'});
+      }
+    });
 
     const initialRoomParam=new URLSearchParams(window.location.search).get('room');
     if(initialRoomParam&&normalizeRoomCode(initialRoomParam))enterBoard(initialRoomParam);
