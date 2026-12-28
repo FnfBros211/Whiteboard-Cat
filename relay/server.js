@@ -1,4 +1,4 @@
-// Minimal Node.js WebSocket relay server for Whiteboard Cat live rooms
+// Relay server for Whiteboard Cat live rooms with in-memory room state caching
 // Install: npm init -y && npm install ws
 // Run: PORT=8080 node server.js
 
@@ -16,6 +16,101 @@ const wss = new WebSocketServer({ server });
 
 // Map<roomId, Set<WebSocket>>
 const rooms = new Map();
+
+// Map<roomId, { shapes: Map<syncId, { tag, attrs }>, items: Map<syncId, object> }>
+const roomStates = new Map();
+
+function getOrCreateRoomState(roomId) {
+  if (!roomStates.has(roomId)) {
+    roomStates.set(roomId, {
+      shapes: new Map(),
+      items: new Map(),
+    });
+  }
+  return roomStates.get(roomId);
+}
+
+function recordMessageInRoomState(roomId, msg) {
+  if (!roomId || !msg || typeof msg !== 'object') return;
+  const st = getOrCreateRoomState(roomId);
+  const pType = String(msg.type || '');
+
+  if (pType === 'stroke-start' || pType === 'stroke-update' || pType === 'stroke-end') {
+    const syncId = String(msg.syncId || msg.id || '');
+    if (!syncId) return;
+    const prev = st.shapes.get(syncId) || { tag: msg.tag || 'path', attrs: {} };
+    const mergedAttrs = { ...prev.attrs, ...(msg.attrs || {}), 'data-sync-id': syncId };
+    st.shapes.set(syncId, {
+      tag: msg.tag || prev.tag || 'path',
+      attrs: mergedAttrs,
+    });
+  } else if (pType === 'item-upsert' && msg.item && msg.item.syncId) {
+    const prevItem = st.items.get(msg.item.syncId) || {};
+    st.items.set(msg.item.syncId, { ...prevItem, ...msg.item });
+  } else if (pType === 'batch-upsert' && Array.isArray(msg.elements)) {
+    for (const entry of msg.elements) {
+      if (!entry || !entry.syncId) continue;
+      if (entry.kind === 'item' && entry.item) {
+        const prevItem = st.items.get(entry.syncId) || {};
+        st.items.set(entry.syncId, { ...prevItem, ...entry.item, syncId: entry.syncId });
+      } else if (entry.kind === 'svg' && entry.tag && entry.attrs) {
+        const prev = st.shapes.get(entry.syncId) || { tag: entry.tag, attrs: {} };
+        st.shapes.set(entry.syncId, {
+          tag: entry.tag || prev.tag,
+          attrs: { ...prev.attrs, ...entry.attrs, 'data-sync-id': entry.syncId },
+        });
+      }
+    }
+  } else if (pType === 'shape-remove' || pType === 'element-remove') {
+    const syncId = String(msg.syncId || msg.id || '');
+    if (syncId) {
+      st.shapes.delete(syncId);
+      st.items.delete(syncId);
+    }
+  } else if ((pType === 'sync-state' || pType === 'room-state' || pType === 'snapshot') && msg.state) {
+    const snap = msg.state;
+    if (Array.isArray(snap.shapes)) {
+      snap.shapes.forEach((s, idx) => {
+        if (!s || !s.tag || !s.attrs) return;
+        const syncId = String(s.attrs['data-sync-id'] || s.syncId || ('shape_' + idx));
+        st.shapes.set(syncId, {
+          tag: s.tag,
+          attrs: { ...s.attrs, 'data-sync-id': syncId },
+        });
+      });
+    }
+    if (Array.isArray(snap.items)) {
+      snap.items.forEach((it, idx) => {
+        if (!it) return;
+        const syncId = String(it.syncId || ('item_' + idx));
+        st.items.set(syncId, { ...it, syncId });
+      });
+    }
+  }
+}
+
+function sendCachedRoomSnapshot(ws, roomId, targetSenderId) {
+  const st = roomStates.get(roomId);
+  if (!st) return;
+  const shapes = Array.from(st.shapes.values());
+  const items = Array.from(st.items.values());
+  if (shapes.length === 0 && items.length === 0) return;
+  const payload = JSON.stringify({
+    type: 'sync-state',
+    room: roomId,
+    senderId: 'server-cache',
+    targetSenderId: targetSenderId || '',
+    state: {
+      version: 1,
+      id: roomId,
+      shapes,
+      items,
+    },
+  });
+  if (ws && ws.readyState === 1) {
+    try { ws.send(payload); } catch (_e) {}
+  }
+}
 
 function joinRoom(ws, roomId) {
   const clean = String(roomId || '').trim().replace(/[^a-zA-Z0-9-]/g, '');
@@ -66,12 +161,19 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'join-room') {
       joinRoom(ws, targetRoom);
+      sendCachedRoomSnapshot(ws, targetRoom, msg.senderId || '');
       return;
     }
 
     if (!targetRoom) return;
     if (!ws.joinedRoom) {
       joinRoom(ws, targetRoom);
+    }
+
+    if (msg.type === 'sync-request') {
+      sendCachedRoomSnapshot(ws, targetRoom, msg.senderId || '');
+    } else {
+      recordMessageInRoomState(targetRoom, msg);
     }
 
     const peers = rooms.get(targetRoom);
