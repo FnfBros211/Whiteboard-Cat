@@ -2620,6 +2620,61 @@ handleIncomingRoomPacket = function (msg) {
 };
 
 applyOnlineOfflineDotColors();
+
+    (function fixSavedWhiteboardsOwnership() {
+  if (typeof readSavedIndex !== 'function' || typeof writeSavedIndex !== 'function' || typeof renderSavedWhiteboardsList !== 'function') {
+    return;
+  }
+
+  function normalizeSavedList(rawList) {
+    const byId = new Map();
+    const currentUser = typeof getCurrentUser === 'function' ? String(getCurrentUser() || '').trim() : '';
+
+    for (const item of Array.isArray(rawList) ? rawList : []) {
+      if (!item || !item.id) continue;
+      const id = String(item.id).trim();
+      if (!id) continue;
+
+      const prev = byId.get(id);
+      const ownerId = String(
+        item.ownerId ||
+        prev?.ownerId ||
+        currentUser ||
+        ''
+      ).trim();
+
+      const itemCount = Math.max(
+        Number(item.itemCount) || 0,
+        Number(prev?.itemCount) || 0
+      );
+
+      const updatedAt = item.updatedAt || prev?.updatedAt || new Date().toISOString();
+
+      byId.set(id, {
+        id,
+        ownerId,
+        itemCount,
+        updatedAt
+      });
+    }
+
+    return Array.from(byId.values()).slice(0, 50);
+  }
+
+  const _origWriteSavedIndex = writeSavedIndex;
+  writeSavedIndex = function (list) {
+    return _origWriteSavedIndex(normalizeSavedList(list));
+  };
+
+  const _origReadSavedIndex = readSavedIndex;
+  readSavedIndex = function () {
+    return normalizeSavedList(_origReadSavedIndex());
+  };
+
+  // Clean up any existing duplicates/unowned entries on load
+  writeSavedIndex(_origReadSavedIndex());
+  renderSavedWhiteboardsList();
+})();
 </script>
 </body>
 </html>
